@@ -1,6 +1,7 @@
 import { auth } from "./firebase";
+import { BACKEND_URL } from "../config";
 
-const ML_BACKEND_URL = "http://localhost:8000";
+const ML_BACKEND_URL = BACKEND_URL;
 
 function getUserId() {
   const user = auth.currentUser;

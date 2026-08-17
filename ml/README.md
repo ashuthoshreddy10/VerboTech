@@ -23,7 +23,7 @@
 
 ### ML Inference Pipelines & Fusion Model (PyTorch)
 *   **Audio Pipeline:** Silero VAD (Voice Activity) -> RNNoise (Denoise) -> **HuBERT-Base** (Acoustic embeddings).
-*   **Semantic Pipeline:** **Whisper-X** (Transcription + word-level timestamps) -> Light LLM (Llama 3 8B or GPT-4o-mini via API for structural analysis).
+*   **Semantic Pipeline:** **NVIDIA Speech NIM Realtime ASR** (Parakeet 1.1B CTC WebSocket streaming) -> Structural Critique / Executive Coaching LLM.
 *   **Vision Pipeline:** Lightweight Temporal Convolutional Network (TCN) trained on 3D MediaPipe coordinate streams to extract micro-expression embeddings.
 *   **Multimodal Fusion:** Cross-attention layer concatenating HuBERT, TCN, and Semantic embeddings to output a synthesized 0-100 Confidence Score and psychological vectors.
 
@@ -41,9 +41,9 @@
 *   **Database:** PostgreSQL (SQLAlchemy + Alembic for migrations)
 *   **Blob Storage:** AWS S3 (via Boto3)
 *   **Deep Learning Framework:** PyTorch 2.x
-*   **Model Weights:** 
+*   **Model Weights & Remote Services:** 
     *   Audio: `facebook/hubert-base-ls960`
-    *   ASR: `m-bain/whisperX` (for accurate timestamps)
+    *   ASR: `NVIDIA Speech NIM (Parakeet 1.1B CTC / parakeet-1-1b-ctc-en-us)`
     *   VAD: `silero-vad`
 
 ---

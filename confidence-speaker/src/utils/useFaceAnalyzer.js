@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 
-export function useFaceAnalyzer(enabled, onTensors) {
+export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
   const videoRef = useRef(null);
   const landmarkerRef = useRef(null);
   const rafRef = useRef(null);
+  const windowRef = useRef([]); // 1-second sliding window (~30 frames)
+  const speechPresentRef = useRef(speechPresent);
 
-  // 🔒 Last emitted values (prevents infinite React updates)
+  useEffect(() => {
+    speechPresentRef.current = speechPresent;
+  }, [speechPresent]);
+
+  // 🔒 Last emitted values
   const lastMetricsRef = useRef({
     eyeContact: "Off",
     expressiveness: "Off",
@@ -19,12 +25,12 @@ export function useFaceAnalyzer(enabled, onTensors) {
   useEffect(() => {
     if (!enabled) {
       lastMetricsRef.current = {
-        eyeContact: "Off",
-        expressiveness: "Off",
+        eyeContact: "Disabled",
+        expressiveness: "Disabled",
       };
       setFaceMetrics({
-        eyeContact: "Off",
-        expressiveness: "Off",
+        eyeContact: "Disabled",
+        expressiveness: "Disabled",
       });
       return;
     }
@@ -34,7 +40,6 @@ export function useFaceAnalyzer(enabled, onTensors) {
 
     async function init() {
       try {
-        // ⛔ Wait until <video> exists
         if (!videoRef.current) {
           setTimeout(init, 100);
           return;
@@ -42,7 +47,6 @@ export function useFaceAnalyzer(enabled, onTensors) {
 
         const video = videoRef.current;
 
-        // 🎥 Camera
         stream = await navigator.mediaDevices.getUserMedia({ video: true });
         video.srcObject = stream;
         video.muted = true;
@@ -51,10 +55,9 @@ export function useFaceAnalyzer(enabled, onTensors) {
         try {
           await video.play();
         } catch {
-          // Ignore play interruption (browser race condition)
+          // ignore race condition
         }
 
-        // Lazy-load MediaPipe
         const vision = await import("@mediapipe/tasks-vision");
         const { FilesetResolver, FaceLandmarker } = vision;
 
@@ -77,42 +80,92 @@ export function useFaceAnalyzer(enabled, onTensors) {
 
           try {
             const now = performance.now();
-            const result =
-              landmarkerRef.current.detectForVideo(video, now);
+            const result = landmarkerRef.current.detectForVideo(video, now);
 
-            if (result.faceLandmarks?.length) {
+            if (!result.faceLandmarks || result.faceLandmarks.length === 0) {
+              // Face not detected
+              if (lastMetricsRef.current.eyeContact !== "Off-Camera") {
+                lastMetricsRef.current = {
+                  eyeContact: "Off-Camera",
+                  expressiveness: "Flat"
+                };
+                setFaceMetrics({ eyeContact: "Off-Camera", expressiveness: "Flat" });
+              }
+            } else {
               const lm = result.faceLandmarks[0];
 
               if (lm[1] && lm[13] && lm[14]) {
                 const noseX = lm[1].x;
-                const eyeContact =
-                  noseX > 0.45 && noseX < 0.55 ? "Good" : "Low";
+                const cheekLeft = lm[234] ? lm[234].x : 0.2;
+                const cheekRight = lm[454] ? lm[454].x : 0.8;
 
+                // Head pose yaw balance
+                const leftDist = Math.abs(noseX - cheekLeft);
+                const rightDist = Math.abs(cheekRight - noseX);
+                const yawImbalance = Math.abs(leftDist - rightDist) / (leftDist + rightDist + 1e-6);
+
+                // Iris gaze vector check (if iris landmarks available)
+                let irisAligned = true;
+                if (lm[468] && lm[473]) {
+                  const leftEyeCenter = (lm[33].x + lm[133].x) / 2.0;
+                  const rightEyeCenter = (lm[362].x + lm[263].x) / 2.0;
+                  const irisOffsetLeft = Math.abs(lm[468].x - leftEyeCenter);
+                  const irisOffsetRight = Math.abs(lm[473].x - rightEyeCenter);
+                  if (irisOffsetLeft > 0.04 || irisOffsetRight > 0.04) {
+                    irisAligned = false;
+                  }
+                }
+
+                // Instant frame status
+                let frameGaze = "Good";
+                if (yawImbalance > 0.35) {
+                  frameGaze = "Off-Camera";
+                } else if (!irisAligned || noseX < 0.40 || noseX > 0.60) {
+                  frameGaze = "Low Alignment";
+                }
+
+                // Add to 1-second sliding window (~30 frames)
+                windowRef.current.push(frameGaze);
+                if (windowRef.current.length > 30) {
+                  windowRef.current.shift();
+                }
+
+                // Window consensus voting
+                const goodCount = windowRef.current.filter(g => g === "Good").length;
+                const offCount = windowRef.current.filter(g => g === "Off-Camera").length;
+                
+                let eyeContact = "Good";
+                if (offCount > windowRef.current.length * 0.4) {
+                  eyeContact = "Off-Camera";
+                } else if (goodCount < windowRef.current.length * 0.5) {
+                  eyeContact = "Low Alignment";
+                }
+
+                // Expressiveness Contextualization
                 const mouthOpen = Math.abs(lm[13].y - lm[14].y);
-                const expressiveness =
-                  mouthOpen > 0.02 ? "Expressive" : "Flat";
+                const browElev = (lm[70] && lm[300]) ? Math.abs(lm[70].y - lm[300].y) : 0.0;
+                
+                let expressiveness = "Flat";
+                if (!speechPresentRef.current) {
+                  expressiveness = (mouthOpen > 0.02 || browElev > 0.03) ? "Facial Activity (Silent)" : "Flat";
+                } else {
+                  expressiveness = (mouthOpen > 0.022 || browElev > 0.025) ? "Expressive Communication" : "Flat";
+                }
 
                 const last = lastMetricsRef.current;
-
-                // 🔒 Update React state ONLY if values changed
                 if (
                   last.eyeContact !== eyeContact ||
                   last.expressiveness !== expressiveness
                 ) {
-                  lastMetricsRef.current = {
-                    eyeContact,
-                    expressiveness,
-                  };
+                  lastMetricsRef.current = { eyeContact, expressiveness };
                   setFaceMetrics({ eyeContact, expressiveness });
                 }
 
-                // Phase 2: Stream Tensors to backend for TCN
+                // Stream Tensors to backend for TCN (throttled to 10Hz)
                 if (onTensors && result.faceLandmarks.length > 0) {
                   if (!landmarkerRef.current.lastSendTime) landmarkerRef.current.lastSendTime = 0;
-                  // Throttle to 10Hz to prevent WebSocket flooding
                   if (now - landmarkerRef.current.lastSendTime > 100) {
                     const tensor = lm.map(p => [p.x, p.y, p.z]).flat().slice(0, 52);
-                    // ensure exactly 52 
                     while (tensor.length < 52) tensor.push(0.0);
                     onTensors(tensor);
                     landmarkerRef.current.lastSendTime = now;

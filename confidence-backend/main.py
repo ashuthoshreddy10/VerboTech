@@ -136,6 +136,23 @@ def submit_feedback(feedback_data: FeedbackCreate, db: Session = Depends(get_db)
     db.commit()
     return {"status": "Feedback absorbed into Flywheel successfully"}
 
+class AIFeedbackRequest(BaseModel):
+    questionPrompt: str = ""
+    finalConfidence: float = 50.0
+    transcript: str = ""
+
+@app.post("/api/ai-feedback")
+async def generate_ai_feedback(data: AIFeedbackRequest):
+    """ Endpoint for generating AI executive coaching feedback using NVIDIA NIM LLM """
+    from ml.llm.service import FeedbackService
+    service = FeedbackService()
+    feedback_text = await service.generate_executive_critique(
+        question_prompt=data.questionPrompt,
+        final_confidence=data.finalConfidence,
+        transcript=data.transcript
+    )
+    return {"feedback": feedback_text}
+
 @app.get("/api/sessions/{user_id}")
 def get_user_sessions(user_id: str, db: Session = Depends(get_db)):
     """ History endpoint """
@@ -163,13 +180,38 @@ async def stream_telemetry(websocket: WebSocket, session_id: str):
     audio_buffer = bytearray()
     vision_tensors = []
     
-    print(f"WebSocket connected for inference stream: {session_id}")
+    from ml.vad.service import get_speech_detector
+    detector = get_speech_detector()
+    vad_state = detector.reset_state()
+    last_live_send = 0.0
+
+    print(f"WebSocket connected for streaming: {session_id}")
     try:
         while True:
             message = await websocket.receive()
             
             if "bytes" in message:
-                audio_buffer.extend(message["bytes"])
+                raw_bytes = message["bytes"]
+                audio_buffer.extend(raw_bytes)
+
+                # Live VAD chunk evaluation (on Float32 512-sample chunks)
+                try:
+                    chunk_arr = np.frombuffer(raw_bytes, dtype=np.float32)
+                    if len(chunk_arr) >= 512:
+                        sub_chunk = chunk_arr[:512]
+                        prob, vad_state = detector.detect_chunk_probability(sub_chunk, vad_state)
+                        now_ts = asyncio.get_event_loop().time()
+                        if now_ts - last_live_send > 0.25: # Throttle live status frames to 4Hz
+                            last_live_send = now_ts
+                            live_speaking = bool(prob >= detector.threshold_on)
+                            await websocket.send_json({
+                                "type": "live_vad",
+                                "speech_present": live_speaking,
+                                "status": "speaking" if live_speaking else "listening",
+                                "prob": round(float(prob), 2)
+                            })
+                except Exception as live_err:
+                    pass
                 
             elif "text" in message:
                 text_data = message["text"]
@@ -183,9 +225,6 @@ async def stream_telemetry(websocket: WebSocket, session_id: str):
                         user_id_obj = payload.get("user_id", "anonymous")
                         is_onboarding = payload.get("is_onboarding", False)
                         
-                        score = 0.0
-                        delta = 0.0
-                        
                         try:
                             print(f"Session {session_id} finished. Attempting Celery Cluster...")
                             from workers.tasks import process_multimodal_session
@@ -196,13 +235,9 @@ async def stream_telemetry(websocket: WebSocket, session_id: str):
                                 is_onboarding=is_onboarding
                             )
                             result = task.get(timeout=25) # 25s timeout
-                            score = result.get("confidence_score", 50.0)
-                            delta = result.get("delta_score", 0.0)
                         except Exception as worker_err:
                             print(f"Worker Cluster UNAVAILABLE or Timeout: {worker_err}. Falling back to local thread...")
-                            # FALLBACK: Run the task logic locally in a thread to prevent app hang
                             from workers.tasks import process_multimodal_session
-                            # We call it directly (effectively bypassing celery delay)
                             result = await asyncio.to_thread(
                                 process_multimodal_session, 
                                 audio_hex=bytes(audio_buffer).hex(),
@@ -210,11 +245,9 @@ async def stream_telemetry(websocket: WebSocket, session_id: str):
                                 user_id=user_id_obj,
                                 is_onboarding=is_onboarding
                             )
-                            score = result.get("confidence_score", 50.0)
-                            delta = result.get("delta_score", 0.0)
 
-                        print(f"Final Score for {session_id}: {score:.1f} (Delta: {delta:.1f})")
-                        await websocket.send_json({"confidence_score": score, "delta_score": delta})
+                        print(f"Final Analysis for {session_id}: Score={result.get('communication_score')} Valid={result.get('valid')}")
+                        await websocket.send_json(result)
                         await websocket.close()
                         break
                         

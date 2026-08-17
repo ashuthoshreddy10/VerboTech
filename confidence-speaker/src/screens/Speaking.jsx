@@ -6,6 +6,7 @@ import { useSpeechRecognition } from "../utils/useSpeechRecognition";
 import { getBaselineConfidence } from "../utils/storage"; 
 import { auth } from "../utils/firebase";
 import { Eye, EyeOff, Mic, MicOff, Activity, Loader2, StopCircle, Video, TrendingUp, Clock } from "lucide-react";
+import { BACKEND_URL } from "../config";
 
 function Speaking({ situation, onFinish }) {
   const duration = situation?.duration ?? 90;
@@ -18,8 +19,8 @@ function Speaking({ situation, onFinish }) {
 
   const audioMetrics = useAudioAnalyzer();
   const [sessionToken, setSessionToken] = useState("sess-pending");
-  const { finishSession, sendVisionTensors } = useSpeechRecognition(hasStarted, sessionToken); 
-  const { eyeContact, expressiveness, videoRef } = useFaceAnalyzer(cameraEnabled && hasStarted, sendVisionTensors);
+  const { finishSession, liveVad, sendVisionTensors } = useSpeechRecognition(hasStarted, sessionToken); 
+  const { eyeContact, expressiveness, videoRef } = useFaceAnalyzer(cameraEnabled && hasStarted, sendVisionTensors, liveVad.speech_present);
 
   const confidenceRef = useRef(35);
   const lastSpeechTimeRef = useRef(0);
@@ -27,7 +28,7 @@ function Speaking({ situation, onFinish }) {
   const minConfidenceRef = useRef(100);
   const varianceRef = useRef(0);
 
-  const ML_BACKEND_URL = "http://localhost:8000";
+  const ML_BACKEND_URL = BACKEND_URL;
 
   /* ---------- TIMER & COMPLETION ---------- */
   useEffect(() => {
@@ -55,13 +56,12 @@ function Speaking({ situation, onFinish }) {
         }
 
         let deltaConfidence = null;
-        if (baseline !== null) {
-          deltaConfidence = confidence - baseline;
-        }
-
-// Transcript engine placeholder (Captured telemetry indicator)
-        let finalTranscript = "[Acoustic telemetry captured and analyzed by Deep Learning Fusion Engine. Full semantic transcription disabled in this phase.]"; 
-        let finalMlConfidence = confidence; 
+        let finalTranscript = "No audible speech detected during session."; 
+        let finalCommunicationScore = null; 
+        let isSessionValid = false;
+        let sessionStatus = "insufficient_speech";
+        let sessionEvidence = {};
+        let sessionModalities = {};
 
         setIsTranscribing(true); // Trigger UI Loader
         try {
@@ -74,13 +74,31 @@ function Speaking({ situation, onFinish }) {
               is_onboarding: isFirstSession
             });
             
-            console.log("Deep Learning Output:", pytorchResult);
+            console.log("Backend Analysis Output:", pytorchResult);
             
-            // Re-normalize score back into UI range safely
-            finalMlConfidence = Math.max(0, Math.min(100, Math.round(pytorchResult.confidence_score)));
-            deltaConfidence = pytorchResult.delta_score;
+            isSessionValid = Boolean(pytorchResult.valid);
+            sessionStatus = pytorchResult.status || "insufficient_speech";
+            sessionEvidence = pytorchResult.evidence || {};
+            sessionModalities = pytorchResult.modalities || {};
+
+            if (isSessionValid && pytorchResult.communication_score !== null && pytorchResult.communication_score !== undefined) {
+              finalCommunicationScore = Math.max(0, Math.min(100, Math.round(pytorchResult.communication_score)));
+              if (baseline !== null) {
+                deltaConfidence = finalCommunicationScore - baseline;
+              }
+            } else {
+              finalCommunicationScore = null;
+            }
+
+            deltaConfidence = pytorchResult.delta_score || 0;
+            
+            if (pytorchResult?.transcript?.text) {
+              finalTranscript = pytorchResult.transcript.text;
+            } else if (typeof pytorchResult?.transcript === "string" && pytorchResult.transcript.trim()) {
+              finalTranscript = pytorchResult.transcript;
+            }
         } catch (err) {
-            console.error("PyTorch Interface Error:", err);
+            console.error("Backend Interface Error:", err);
         }
 
         const sessionData = {
@@ -89,15 +107,20 @@ function Speaking({ situation, onFinish }) {
           category: situation?.category,
           difficulty: situation?.difficulty,
           stakes: situation?.stakes, 
-          avgConfidence: finalMlConfidence,
+          valid: isSessionValid,
+          status: sessionStatus,
+          avgConfidence: finalCommunicationScore,
+          communication_score: finalCommunicationScore,
           minConfidence: minConfidenceRef.current,
           confidenceVariance: varianceRef.current,
           silenceCount: audioMetrics.silenceCount || 0,
           silenceRatio: audioMetrics.silenceRatio || 0,
           duration,
-          neverSpoke: !audioMetrics.everSpoke,
+          neverSpoke: !liveVad.speech_present && !isSessionValid,
           deltaConfidenceVsCasual: deltaConfidence,
-          transcript: audioMetrics.everSpoke ? finalTranscript : "", 
+          transcript: finalTranscript,
+          evidence: sessionEvidence,
+          modalities: sessionModalities,
           time: new Date().toISOString(),
         };
 
@@ -113,9 +136,9 @@ function Speaking({ situation, onFinish }) {
             duration: duration,
             silence_count: audioMetrics.silenceCount || 0,
             silence_ratio: audioMetrics.silenceRatio || 0,
-            eye_contact: cameraEnabled ? (eyeContact || "Unknown") : "Unknown",
-            expressiveness: cameraEnabled ? (expressiveness || "Unknown") : "Unknown",
-            confidence_score: finalMlConfidence,
+            eye_contact: cameraEnabled ? (eyeContact || "Unknown") : "Disabled",
+            expressiveness: cameraEnabled ? (expressiveness || "Unknown") : "Disabled",
+            confidence_score: finalCommunicationScore || 0,
             delta_score: deltaConfidence || 0
           })
         }).catch(() => {});
@@ -135,51 +158,39 @@ function Speaking({ situation, onFinish }) {
 
   const targetConfidenceRef = useRef(35);
 
-  /* ---------- CONFIDENCE ENGINE ---------- */
+  /* ---------- LIVE SCORE & VAD HEURISTIC ---------- */
   useEffect(() => {
     if (!hasStarted) return; 
-    if (!lastSpeechTimeRef.current) {
-      lastSpeechTimeRef.current = Date.now();
-    }
-
-    // Phase 1 Optimization: Disabling legacy 3-second REST polling 
-    // to prevent server thread blocking. The UI heuristic will sustain 
-    // the visual element while the WebSocket buffers the deep payload.
 
     const now = Date.now();
 
-    if (audioMetrics.isSpeaking) {
+    if (liveVad.speech_present) {
       lastSpeechTimeRef.current = now;
-      let score = 50;
-      if (audioMetrics.longPauses === 0) score += 20;
-      else if (audioMetrics.longPauses < 2) score += 10;
+      let score = 65;
 
       if (cameraEnabled) {
         if (eyeContact === "Good") score += 15;
-        else if (eyeContact === "Fair") score += 5;
-        if (expressiveness === "Expressive") score += 15;
-        else if (expressiveness === "Neutral") score += 5;
-      } else {
-        score += 30; 
+        if (expressiveness === "Expressive Communication") score += 15;
       }
-      targetConfidenceRef.current = Math.max(targetConfidenceRef.current, Math.min(100, score));
+      targetConfidenceRef.current = Math.min(95, score);
     } else {
-      const silenceDuration = now - lastSpeechTimeRef.current;
+      const silenceDuration = now - (lastSpeechTimeRef.current || now);
       if (silenceDuration > 1500) {
-        targetConfidenceRef.current = Math.max(0, targetConfidenceRef.current - 0.8);
+        targetConfidenceRef.current = Math.max(0, targetConfidenceRef.current - 1.5);
       }
     }
 
-    const smoothed = confidenceRef.current + (targetConfidenceRef.current - confidenceRef.current) * 0.08;
+    const smoothed = confidenceRef.current + (targetConfidenceRef.current - confidenceRef.current) * 0.1;
     confidenceRef.current = smoothed;
     const rounded = Math.round(smoothed);
 
-    setConfidence(prev => (prev !== rounded ? rounded : prev));
-    confidenceSamplesRef.current.push(rounded);
-    minConfidenceRef.current = Math.min(minConfidenceRef.current, rounded);
+    if (liveVad.speech_present) {
+      setConfidence(prev => (prev !== rounded ? rounded : prev));
+      confidenceSamplesRef.current.push(rounded);
+      minConfidenceRef.current = Math.min(minConfidenceRef.current, rounded);
+    }
   }, [
-    audioMetrics.isSpeaking,
-    audioMetrics.longPauses,
+    liveVad.speech_present,
     eyeContact,
     expressiveness,
     cameraEnabled,
@@ -232,8 +243,8 @@ function Speaking({ situation, onFinish }) {
           >
             <Loader2 size={48} color="var(--success)" />
           </Motion.div>
-          <h1 style={{ marginBottom: "16px" }}>Analyzing Acoustics</h1>
-          <p>Processing pitch variance, speech pacing, and visual expressions...</p>
+          <h1 style={{ marginBottom: "16px" }}>Analyzing Communication</h1>
+          <p>Evaluating speech validity, acoustic delivery, and eye alignment...</p>
         </Motion.div>
       </div>
     );
@@ -272,11 +283,11 @@ function Speaking({ situation, onFinish }) {
             
             <Motion.div 
               style={{ position: 'absolute', top: 16, right: 16 }}
-              animate={{ opacity: audioMetrics.isSpeaking ? 1 : 0.5 }}
+              animate={{ opacity: liveVad.speech_present ? 1 : 0.6 }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(0,0,0,0.6)', padding: '6px 12px', borderRadius: '99px', backdropFilter: 'blur(4px)' }}>
-                 {audioMetrics.isSpeaking ? <Mic size={14} color="var(--success)" /> : <MicOff size={14} color="var(--danger)" />}
-                 <span style={{ fontSize: '12px', fontWeight: 600 }}>{audioMetrics.isSpeaking ? "LIVE" : "SILENT"}</span>
+                 {liveVad.speech_present ? <Mic size={14} color="var(--success)" /> : <MicOff size={14} color="var(--danger)" />}
+                 <span style={{ fontSize: '12px', fontWeight: 600 }}>{liveVad.speech_present ? "SPEAKING" : "LISTENING..."}</span>
               </div>
             </Motion.div>
           </div>
@@ -296,23 +307,23 @@ function Speaking({ situation, onFinish }) {
 
             <div className="confidence-widget">
               <div className="confidence-header">
-                <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Acoustic Confidence</span>
-                <span className="confidence-score">{confidence}%</span>
+                <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Acoustic Delivery</span>
+                <span className="confidence-score">{liveVad.speech_present ? `${confidence}%` : "—"}</span>
               </div>
               <div className="progress-track">
                 <Motion.div 
                   className="progress-fill" 
                   initial={{ width: 0 }}
-                  animate={{ width: `${confidence}%` }}
+                  animate={{ width: `${liveVad.speech_present ? confidence : 0}%` }}
                 />
               </div>
             </div>
             
             <div className="signal-list">
                <div className="signal-item">
-                 <div className="signal-label"><Activity size={16} /> Audio Flow</div>
-                 <div className={`signal-value ${audioMetrics.isSpeaking ? 'positive' : 'negative'}`}>
-                   {audioMetrics.isSpeaking ? 'Optimal' : 'Interrupted'}
+                 <div className="signal-label"><Activity size={16} /> Speech Status</div>
+                 <div className={`signal-value ${liveVad.speech_present ? 'positive' : 'neutral'}`}>
+                   {liveVad.speech_present ? 'Optimal' : 'Waiting for speech'}
                  </div>
                </div>
 
@@ -325,8 +336,8 @@ function Speaking({ situation, onFinish }) {
 
                <div className="signal-item">
                  <div className="signal-label"><TrendingUp size={16} /> Expressiveness</div>
-                 <div className={`signal-value ${!cameraEnabled ? 'neutral' : expressiveness === 'Expressive' ? 'positive' : 'negative'}`}>
-                   {!cameraEnabled ? 'Disabled' : expressiveness || 'Calibrating'}
+                 <div className={`signal-value ${!cameraEnabled ? 'neutral' : expressiveness.includes('Expressive') ? 'positive' : 'neutral'}`}>
+                   {!cameraEnabled ? 'Disabled' : expressiveness}
                  </div>
                </div>
             </div>

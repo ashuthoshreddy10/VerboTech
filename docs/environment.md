@@ -19,6 +19,11 @@ The frontend uses Vite environment variables and expects them to be prefixed wit
 |---|---|---|---|
 | `REDIS_URL` | Redis broker URL for Celery tasks | yes | `redis://localhost:6379/0` |
 | `DATABASE_URL` | SQLAlchemy connection string for session persistence | yes | `sqlite:///./confidence.db` or `postgresql://user:pass@host:5432/db` |
+| `ASR_PROVIDER` | Speech-to-Text provider engine | yes | `nvidia` |
+| `NVIDIA_NIM_ASR_URL` | Remote NVIDIA Speech NIM Realtime WebSocket URL | yes | `ws://<cloud-gpu-ip>:9000/v1/realtime?intent=transcription` |
+| `NVIDIA_NIM_MODEL` | Application-level NIM model identifier | yes | `parakeet-1.1b-ctc` |
+| `NVIDIA_NIM_CHUNK_MS` | Configurable ASR buffering target (ms) | no | `160` |
+| `NVIDIA_NIM_CLIENT_SECRET` | Optional runtime WebSocket client secret | no | `client-secret-token` |
 | `ENVIRONMENT` | Deployment environment name | no | `development`, `staging`, `production` |
 | `AWS_S3_BUCKET` | S3 bucket name for raw session artifact storage | no | `verbotech-artifacts` |
 | `AWS_ACCESS_KEY_ID` | AWS access key ID for object storage | no | `AKIA...` |

@@ -1,44 +1,27 @@
 import { useState, useEffect } from "react";
 import { motion as Motion } from "framer-motion";
 import { saveSession } from "../utils/storage";
-import { RotateCcw, BookOpen, Activity, AlertCircle, Mic, ThumbsUp, ThumbsDown, Send, CheckCircle2, Loader2 } from "lucide-react";
+import { RotateCcw, BookOpen, Activity, AlertCircle, Mic, ThumbsUp, ThumbsDown, Send, CheckCircle2, Loader2, Info } from "lucide-react";
 import { auth } from "../utils/firebase";
-
-const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY;
+import { BACKEND_URL } from "../config";
 
 async function getAIFeedback({ finalConfidence, transcript, questionPrompt }) {
-  if (!GROQ_API_KEY) return null;
-
-  const actualSpokenContent = transcript?.trim()
-    ? transcript
-    : "(No audible speech detected)";
-
   try {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    const res = await fetch(`${BACKEND_URL}/api/ai-feedback`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${GROQ_API_KEY}`,
       },
       body: JSON.stringify({
-        model: "llama-3.1-8b-instant",
-        temperature: 0.6,
-        max_tokens: 250,
-        messages: [
-          {
-            role: "system",
-            content: "You are an elite executive communications coach. Analyze the given transcript based on clarity, filler words, and narrative structure. If the transcript is empty but telemetry was flagged, suggest the user check their microphone levels. If the transcript is present, be actionable and precise. Maximum 2 sentences.",
-          },
-          {
-            role: "user",
-            content: `Prompt: "${questionPrompt}"\nAcoustic Score: ${finalConfidence}/100\nTranscript: "${actualSpokenContent}"\nProvide actionable critique.`,
-          },
-        ],
+        questionPrompt: questionPrompt || "General Speaking",
+        finalConfidence: finalConfidence ?? 50.0,
+        transcript: transcript || "",
       }),
     });
 
+    if (!res.ok) return null;
     const data = await res.json();
-    return data?.choices?.[0]?.message?.content ?? null;
+    return data?.feedback ?? null;
   } catch {
     return null;
   }
@@ -52,7 +35,10 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
   const [userCorrection, setUserCorrection] = useState("");
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
 
-  const ML_BACKEND_URL = "http://localhost:8000";
+  const ML_BACKEND_URL = BACKEND_URL;
+
+  const isSessionValid = result?.valid !== false && result?.communication_score !== null && result?.avgConfidence !== null;
+  const displayScore = isSessionValid ? Math.round(result.communication_score ?? result.avgConfidence) : null;
 
   useEffect(() => {
     if (!result) return;
@@ -60,7 +46,7 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
     let isMounted = true;
     (async () => {
       const feedback = await getAIFeedback({
-        finalConfidence: result.avgConfidence,
+        finalConfidence: displayScore ?? 0,
         transcript: result.transcript,
         questionPrompt: situation?.text || "General Speaking",
       });
@@ -70,7 +56,7 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
       }
     })();
     return () => { isMounted = false; };
-  }, [result, situation]);
+  }, [result, situation, displayScore]);
 
   const handleSaveAndRetry = () => {
     saveSession({ ...result, selfConfidence: rating === 'good' ? 8 : 4 });
@@ -92,8 +78,8 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
         body: JSON.stringify({
           session_id: result.id || 0,
           user_id: auth.currentUser?.uid || "guest",
-          perceived_score: rating === 'good' ? result.avgConfidence : (result.avgConfidence < 50 ? 80 : 20),
-          ai_score: result.avgConfidence,
+          perceived_score: rating === 'good' ? (displayScore || 70) : 40,
+          ai_score: displayScore || 0,
           user_correction: userCorrection
         })
       });
@@ -141,9 +127,13 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
       >
         <Motion.div variants={itemVariants} className="report-header">
           <div className="score-hero">
-            <span className="label">Composite Acoustic Score</span>
+            <span className="label">Communication Score</span>
             <div className="value">
-              {Math.round(result.avgConfidence)}<span>/100</span>
+              {isSessionValid ? (
+                <>{displayScore}<span>/100</span></>
+              ) : (
+                <span style={{ fontSize: "1.8rem", color: "var(--danger)" }}>Insufficient Speech</span>
+              )}
             </div>
           </div>
 
@@ -157,13 +147,25 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
           </div>
         </Motion.div>
 
+        {!isSessionValid && (
+          <Motion.div variants={itemVariants} style={{ background: "rgba(239, 68, 68, 0.1)", border: "1px solid var(--danger)", borderRadius: "12px", padding: "16px 20px", marginBottom: "24px", display: "flex", alignItems: "center", gap: "16px" }}>
+             <Info size={24} color="var(--danger)" />
+             <div>
+               <h4 style={{ margin: 0, color: "var(--danger)" }}>No Audible Speech Detected</h4>
+               <p style={{ margin: "4px 0 0", fontSize: "0.9rem", color: "var(--text-secondary)" }}>
+                 Voice Activity Detection (VAD) found insufficient speech evidence during this session. Non-speech activities (silence, breathing, background noise, or mouth movements) do not generate confidence scores. Please verify your microphone and speak clearly.
+               </p>
+             </div>
+          </Motion.div>
+        )}
+
         <Motion.div variants={itemVariants} className="analysis-grid">
 
           {/* Transcript Panel */}
           <div className="panel">
             <div className="panel-header">
               <Mic size={18} color="var(--text-secondary)" />
-              <h3>Whisper-X Transcription</h3>
+              <h3>AI ASR Transcription (NVIDIA NIM)</h3>
             </div>
 
             <div className="transcript-content">
@@ -171,7 +173,7 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
                 `"${result.transcript}"`
               ) : (
                 <span style={{ fontStyle: "italic", color: "var(--text-tertiary)" }}>
-                  No actionable spoken data was captured by the microphone array.
+                  No actionable spoken content was transcribed by NVIDIA NIM ASR.
                 </span>
               )}
             </div>
@@ -198,17 +200,17 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
               <span className="label" style={{ fontSize: "0.85rem", color: "var(--text-tertiary)", textTransform: "uppercase" }}>Telemetry Flags</span>
               <ul style={{ listStyle: "none", marginTop: "12px", fontSize: "0.95rem", color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: "8px" }}>
                 <li style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span>Silence Intercalation</span>
-                  <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>{result.silenceCount} instances</span>
+                  <span>Speech Validity Gate</span>
+                  <span style={{ color: isSessionValid ? "var(--success)" : "var(--danger)", fontWeight: 600 }}>{isSessionValid ? "PASSED (Valid Speech)" : "FAILED (No Speech)"}</span>
                 </li>
                 <li style={{ display: "flex", justifyContent: "space-between" }}>
-                  <span>Variance Volatility</span>
-                  <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>{result.confidenceVariance?.toFixed(1) || 0}</span>
+                  <span>Silence Intercalation</span>
+                  <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>{result.silenceCount || 0} instances</span>
                 </li>
-                {result.deltaConfidenceVsCasual !== null && (
+                {result.deltaConfidenceVsCasual !== null && result.deltaConfidenceVsCasual !== undefined && isSessionValid && (
                   <li style={{ display: "flex", justifyContent: "space-between", color: result.deltaConfidenceVsCasual >= 0 ? 'var(--success)' : 'var(--danger)' }}>
                     <span>Personal Delta</span>
-                    <span style={{ fontWeight: 600 }}>{result.deltaConfidenceVsCasual > 0 ? '+' : ''}{result.deltaConfidenceVsCasual.toFixed(1)}%</span>
+                    <span style={{ fontWeight: 600 }}>{result.deltaConfidenceVsCasual > 0 ? '+' : ''}{Number(result.deltaConfidenceVsCasual).toFixed(1)}%</span>
                   </li>
                 )}
               </ul>
@@ -232,7 +234,7 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
           ) : (
             <div style={{ padding: "10px 0" }}>
               <p style={{ fontSize: "0.95rem", color: "var(--text-secondary)", marginBottom: "20px" }}>
-                How accurate was this acoustic analysis for your current state of mind?
+                How accurate was this communication report for your current state of mind?
               </p>
 
               <div style={{ display: "flex", gap: "16px", marginBottom: "20px" }}>

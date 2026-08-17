@@ -64,6 +64,7 @@ Then open `http://localhost:5173/`.
 - [Architecture](docs/architecture.md)
 - [API](docs/api.md)
 - [ML Pipeline](docs/ml-pipeline.md)
+- [NVIDIA NIM ASR](docs/nvidia-nim-asr.md)
 - [Deployment](docs/deployment.md)
 - [Setup](docs/setup.md)
 - [Environment Variables](docs/environment.md)
