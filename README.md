@@ -79,9 +79,9 @@ latency rather than losing sessions. Both fallbacks are load-bearing design
 decisions, not incidental — see [`docs/architecture.md`](docs/architecture.md).
 
 The deep-learning fusion network described in the original ML blueprint
-(`ml/models/fusion.py`, `ml/README.md`) is untrained and not in this scoring
-path — see [Expression Analysis](docs/expression-analysis.md) for why, and
-what runs instead.
+(`ml/README.md`) was never trained and never called, and has been removed
+rather than left implying a capability the system did not have — see
+[Expression Analysis](docs/expression-analysis.md) for what runs instead.
 
 ## Repository layout
 
@@ -95,7 +95,7 @@ confidence-backend/
   notifications.py       Web Push: VAPID signing, AES128GCM encryption, reminder scheduling
   workers/
     celery_app.py         Celery app, broker reachability pre-flight
-    tasks.py               The scoring pipeline: VAD -> ASR -> fusion -> relevance -> streak
+    tasks.py               The scoring pipeline: VAD -> ASR -> signals -> fusion -> streak
   ml/
     asr/                   NVIDIA NIM client + local Whisper fallback
     llm/                   assessment.py (relevance+critique), followup.py (conversational mode)
@@ -104,7 +104,6 @@ confidence-backend/
     text/lexical.py        Fillers, hedging, concrete detail, STAR structure - free, from the transcript
     profile.py              Assembles the above into the quantified findings the report shows
     calibration.py          Learned score calibration, gated on real feedback (see below)
-    models/                HuBERT audio + TCN vision + fusion head - scaffolded, not trained, not called
     vad/                   Silero VAD (ONNX) streaming session
   jobs/                   VAPID key generation, reminder cron job, calibration fitting
   data/questions_seed.json  The practice question bank (68 prompts, 10 categories)

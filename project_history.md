@@ -113,9 +113,9 @@ latency rather than losing sessions. Both fallbacks are load-bearing design
 decisions, not incidental — see [`docs/architecture.md`](docs/architecture.md).
 
 The deep-learning fusion network described in the original ML blueprint
-(`ml/models/fusion.py`, `ml/README.md`) is untrained and not in this scoring
-path — see [Expression Analysis](docs/expression-analysis.md) for why, and
-what runs instead.
+(`ml/README.md`) was never trained and never called, and has been removed
+rather than left implying a capability the system did not have — see
+[Expression Analysis](docs/expression-analysis.md) for what runs instead.
 
 #### Repository layout
 
@@ -129,7 +129,7 @@ confidence-backend/
   notifications.py       Web Push: VAPID signing, AES128GCM encryption, reminder scheduling
   workers/
     celery_app.py         Celery app, broker reachability pre-flight
-    tasks.py               The scoring pipeline: VAD -> ASR -> fusion -> relevance -> streak
+    tasks.py               The scoring pipeline: VAD -> ASR -> signals -> fusion -> streak
   ml/
     asr/                   NVIDIA NIM client + local Whisper fallback
     llm/                   assessment.py (relevance+critique), followup.py (conversational mode)
@@ -138,7 +138,6 @@ confidence-backend/
     text/lexical.py        Fillers, hedging, concrete detail, STAR structure - free, from the transcript
     profile.py              Assembles the above into the quantified findings the report shows
     calibration.py          Learned score calibration, gated on real feedback (see below)
-    models/                HuBERT audio + TCN vision + fusion head - scaffolded, not trained, not called
     vad/                   Silero VAD (ONNX) streaming session
   jobs/                   VAPID key generation, reminder cron job, calibration fitting
   data/questions_seed.json  The practice question bank (68 prompts, 10 categories)
@@ -375,7 +374,7 @@ VerboTech is organized as a modular multimodal inference platform. It separates 
 - **Frontend** — React + Vite app that captures microphone audio and MediaPipe vision tensors in-browser.
 - **API Gateway** — FastAPI service handling WebSocket ingestion, REST session management, and request routing.
 - **Asynchronous Worker Layer** — Celery workers process heavy inference asynchronously to keep the gateway responsive.
-- **ML Inference** — PyTorch-based fusion model combining HuBERT audio embeddings, TCN vision embeddings, and personalization logic.
+- **ML Inference** — deterministic signal extraction (Silero VAD, prosody, facial blendshapes, lexical analysis) combined by a weighted, renormalising fusion and a learned calibration layer.
 - **Storage** — Persistent session data storage and optional artifact blob storage.
 
 ```mermaid
@@ -392,14 +391,16 @@ flowchart LR
 
   subgraph Worker
     E --> F[Celery Worker]
-    F --> G[PyTorch Fusion Model]
+    F --> G[Weighted fusion + calibration]
     G --> D
   end
 
   subgraph ML
-    G --> H[HuBERT Audio Encoder]
-    G --> I[TCN Vision Encoder]
-    G --> J[Personalization & Calibration]
+    F --> H[Silero VAD + ASR]
+    F --> I[Prosody / blendshapes / lexical]
+    H --> G
+    I --> G
+    G --> J[Personalization baseline]
   end
 ```
 
@@ -419,10 +420,15 @@ confidence-backend/
   workers/
     celery_app.py      # Celery broker/backend configuration
     tasks.py           # Async inference and personalization workflow
-  ml/models/
-    fusion.py          # Multimodal model architecture
-    hubert_audio.py    # Audio feature extraction wrapper
-    tcn_vision.py      # Vision feature extraction wrapper
+  ml/
+    vad/               # Silero VAD (ONNX) streaming session
+    asr/               # NVIDIA NIM client + local Whisper fallback
+    audio/prosody.py   # Pitch, pace, dynamics
+    vision/blendshapes.py  # Facial behaviour from MediaPipe blendshapes
+    text/lexical.py    # Fillers, hedging, structure
+    llm/               # Relevance + critique, follow-up questions
+    profile.py         # Assembles the measured findings
+    calibration.py     # Learned score calibration
 ```
 
 ##### Frontend Structure
@@ -459,7 +465,8 @@ When the session completes, the gateway dispatches a Celery background task (`pr
 The worker performs heavy model computation outside the request thread:
 - Raw audio is deserialized and standardized.
 - Vision tensors are formatted and padded.
-- A PyTorch fusion model returns a base confidence score.
+- Per-modality scores are combined by a weighted mean, renormalised over
+  whichever modalities were measurable.
 - A calibration layer adjusts scores with acoustic and visual anchors.
 - The result is returned to the gateway or persisted to storage.
 
@@ -495,7 +502,13 @@ Celery is a proven pattern for Python async workloads. Redis is lightweight, eas
 
 ##### Why multimodal fusion?
 
-Public speaking performance is inherently multimodal. Combining voice embeddings with visual engagement signals reduces single-modality bias and improves confidence score robustness.
+Public speaking performance is inherently multimodal, and combining vocal,
+visual and lexical evidence reduces single-modality bias. The fusion is a
+weighted mean over independently-measured signals rather than a learned head:
+a neural fusion network was scaffolded early on, never trained and never
+called, and has been removed. See
+[Expression Analysis](expression-analysis.md) for what each modality measures
+and the staged plan for a learned model.
 
 ##### Why SQLite in development but PostgreSQL in production?
 
@@ -974,9 +987,9 @@ flowchart TD
   C[Vision Tensors] --> D[Vision Formatter]
   B --> E[Celery Worker]
   D --> E
-  E --> F[HuBERT Audio Encoder]
-  E --> G[TCN Vision Encoder]
-  F --> H[Fusion Scoring Head]
+  E --> F[VAD + ASR + prosody]
+  E --> G[Blendshape + lexical analysis]
+  F --> H[Weighted fusion]
   G --> H
   H --> I[Calibration & Personalization]
   I --> J[Confidence Score]
@@ -995,14 +1008,14 @@ The frontend captures raw audio at 16 kHz and streams it as binary chunks. On th
 
 The browser sends MediaPipe-derived facial and posture tensors in JSON form. The worker:
 
-- Converts the JSON payload into a PyTorch tensor.
-- Applies padding or zero-filled defaults if visual frames are missing.
-- Produces a `torch.FloatTensor` shaped for the TCN model.
+- Validates the frame width against the blendshape wire contract.
+- Drops the modality outright when frames are missing or malformed, rather
+  than padding with zeros that would read as a motionless face.
 
 ##### Step 3: Prosody
 
-> As with the vision TCN, the HuBERT encoder in `ml/models/hubert_audio.py`
-> is **not in the scoring path**. What runs is `ml/audio/prosody.py`.
+> Prosody is measured directly from the signal by `ml/audio/prosody.py`.
+> There is no learned audio encoder in the scoring path.
 
 Pitch is tracked with probabilistic YIN and reported in **semitones relative
 to the speaker's own median**, so vocal register cancels out - in Hz the same
@@ -1021,11 +1034,10 @@ whether the audio is analysable at all.
 
 ##### Step 4: Facial behaviour from blendshapes
 
-> The TCN in `ml/models/tcn_vision.py` is **not currently in the scoring
-> path**. `MultimodalConfidenceNetwork` has no callers and no trained
-> weights. What runs today is the deterministic analysis below; see
-> [Expression Analysis](expression-analysis.md) for the full design and the
-> staged plan for getting a learned model back in.
+> What runs is the deterministic analysis below. A TCN over these
+> blendshapes is the natural first temporal model, but it is Phase 7 in
+> [Expression Analysis](expression-analysis.md) — gated on having enough
+> rated sessions to show the features carry signal.
 
 The client streams 52 MediaPipe blendshape coefficients plus head pose at
 15 Hz. Because blendshapes are solved from the pose-aligned canonical mesh,
@@ -1061,52 +1073,32 @@ unevenly, so an empty filler count may be a fluent speaker or a tidy decoder,
 and the payload says which it cannot distinguish rather than treating silence
 as success.
 
-##### Step 5: Fusion Model
+##### Step 5: Weighted fusion
 
-The `ml/models/fusion.py` architecture fuses audio and vision embeddings:
+The per-modality scores are combined by `workers/tasks.py` as a weighted mean,
+renormalised over whichever modalities were actually measured, then passed
+through the learned calibration in `ml/calibration.py`.
 
-- audio feature vector from HuBERT
-- vision feature vector from TCN
-- cross-modal concatenation
-- final dense layers with dropout and normalization
-
-The model outputs a scalar score in a 0-100 range.
+There is no neural fusion head. A HuBERT + TCN + fusion network was scaffolded
+early on but never trained and never called, so it was removed rather than
+left implying a capability the system did not have; see
+[Expression Analysis](expression-analysis.md). The temporal model that would
+replace this weighted mean is Phase 7 there, gated on having enough rated
+sessions to prove the features carry signal.
 
 ##### Step 6: Calibration and Personalization
 
-A production-ready confidence score is derived by combining raw model output with heuristic anchors:
-
-- RMS and average volume
-- zero-crossing rate
-- pitch variance
-- facial behaviour signals (gaze proportion, expression variability, steadiness)
-
-The worker also computes a personalization delta based on user-specific baselines stored in `UserBaseline`.
-
-#### Current Model Components
-
-##### `ml/models/hubert_audio.py`
-
-Wraps HuBERT inference and audio encoding logic.
-
-##### `ml/models/tcn_vision.py`
-
-Encodes temporal landmark sequences into a dense feature vector.
-
-##### `ml/models/fusion.py`
-
-Implements the multimodal fusion head. The current prototype uses:
-
-- `HubertModel.from_pretrained("facebook/hubert-base-ls960")`
-- convolutional temporal processing for vision
-- dropout and layer normalization for robust scoring
+The score is mapped onto the perceived scale by `ml/calibration.py`, which is
+an identity until enough user ratings exist to fit anything, and which
+refuses a fit that does not beat leaving the score alone. A personalization
+delta is then computed against the user's stored `UserBaseline`.
 
 #### Training vs Inference
 
 In the current repository, the pipeline is optimized for inference. A production version should split training into:
 
 - data ingestion pipeline
-- supervised learning for the fusion head
+- supervised learning for the calibration layer, and later the weights
 - periodic evaluation against a labeled public-speaking corpus
 
 #### Quality Assurance
@@ -1140,8 +1132,9 @@ system understood the problem, the number just did not reflect it.
 
 ##### How it works now
 
-The question travels with the `finish` frame, and `ml/llm/relevance.py` asks
-the configured LLM to rate 0-100 how well the answer addresses it.
+The question travels with the `finish` frame, and `ml/llm/assessment.py` asks
+the configured LLM to rate 0-100 how well the answer addresses it - returning
+the coaching critique from the same call.
 
 Lexical methods were considered and rejected. Interview prompts are short and
 generic ("Tell me about yourself"), so a genuinely excellent answer shares
@@ -1262,7 +1255,7 @@ scoring them zero is genuinely good and should survive into the new design.
 ##### The deep-learning stack is dead code
 
 `MultimodalConfidenceNetwork` in `ml/models/fusion.py` — HuBERT + TCN + fusion
-head — is **never called**. `get_multimodal_predictor()` has no callers, and
+head — was **never called** (it has since been deleted; see below). `get_multimodal_predictor()` has no callers, and
 `load_state_dict` appears nowhere in the repository. Its `fusion_layer` is
 randomly initialised, so even if it were invoked it would emit a random number
 scaled to 0–100. `train.py` writes `confidence_model.joblib`, which nothing
@@ -1886,7 +1879,7 @@ This document outlines the architecture, deployment instructions, environment co
                  │                             │
                  ▼                             ├── VAD (Silero)
        NVIDIA NIM Realtime (:9000)             ├── RNNoise (Denoise)
-     /v1/realtime?intent=transcription        └── HuBERT Embeddings
+     /v1/realtime?intent=transcription        └── Prosody signals
                  │
        ┌─────────┴────────┐
        │                  │
@@ -1897,11 +1890,11 @@ This document outlines the architecture, deployment instructions, environment co
                           │
                  ┌────────┼────────┐
                  ▼        ▼        ▼
-              HuBERT    Vision   Semantic (NVIDIA ASR Signal)
+             Prosody    Vision   Semantic (NVIDIA ASR Signal)
                  │        │        │
                  └────────┼────────┘
                           ▼
-                   Multimodal Fusion
+                   Weighted fusion
                           │
                           ▼
                    Feedback & Scoring
@@ -1910,7 +1903,7 @@ This document outlines the architecture, deployment instructions, environment co
 ##### Key Integration Characteristics
 - **Network Boundaries**: VerboTech FastAPI backend establishes an authenticated server-side WebSocket connection to the remote Cloud GPU VM running the NVIDIA NIM Speech container.
 - **Audio Processing**: Converts browser Float32 PCM audio to signed `int16` PCM16 data, buffered at a configurable 160 ms target (`NVIDIA_NIM_CHUNK_MS=160`).
-- **Signal Role**: NVIDIA ASR provides the transcription signal used by the semantic analysis layer while leaving acoustic (VAD/RNNoise/HuBERT) and visual (MediaPipe/TCN) feature extraction 100% unchanged.
+- **Signal Role**: NVIDIA ASR provides the transcription used by the relevance and lexical layers, leaving acoustic (VAD + prosody) and visual (MediaPipe blendshape) analysis unchanged.
 
 ---
 
@@ -2425,7 +2418,7 @@ cd confidence-backend
 - [ ] Review `docs/architecture.md`
 - [ ] Run the frontend and backend locally
 - [ ] Validate WebSocket connectivity and API health
-- [ ] Inspect `workers/tasks.py` and the fusion model design
+- [ ] Inspect `workers/tasks.py` and `docs/expression-analysis.md`
 - [ ] Explore `confidence-speaker/src/utils` for telemetry capture logic
 
 ##### Recommended workflow
@@ -2453,7 +2446,8 @@ cd confidence-backend
 
 - `confidence-backend/main.py` is the gateway entrypoint.
 - `workers/tasks.py` contains the core asynchronous scoring workflow.
-- `ml/models/fusion.py` is the prototype multimodal fusion model.
+- `ml/vision/blendshapes.py`, `ml/audio/prosody.py` and `ml/text/lexical.py`
+  produce the measured signals; `ml/profile.py` turns them into the report.
 - `confidence-speaker/src/screens/` contains the main user experiences.
 - `confidence-speaker/src/utils/useAudioPipeline.js` owns microphone capture,
   resampling and the analysis WebSocket. See `docs/audio-pipeline.md` before
@@ -2701,7 +2695,9 @@ This roadmap outlines strategic product and technical milestones for VerboTech.
 
 - Establish browser-based audio + vision telemetry capture.
 - Implement FastAPI gateway and Celery worker architecture.
-- Build initial confidence scoring pipeline with HuBERT and TCN fusion.
+- Build the initial confidence scoring pipeline. (The HuBERT/TCN fusion
+  network scaffolded here was never trained and has since been removed in
+  favour of measured signals; see `docs/expression-analysis.md`.)
 - Deliver session history, feedback capture, and user profile capabilities.
 - Validate local development flow and document the architecture.
 

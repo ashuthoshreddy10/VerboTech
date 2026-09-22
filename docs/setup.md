@@ -134,7 +134,7 @@ cd confidence-backend
 - [ ] Review `docs/architecture.md`
 - [ ] Run the frontend and backend locally
 - [ ] Validate WebSocket connectivity and API health
-- [ ] Inspect `workers/tasks.py` and the fusion model design
+- [ ] Inspect `workers/tasks.py` and `docs/expression-analysis.md`
 - [ ] Explore `confidence-speaker/src/utils` for telemetry capture logic
 
 ### Recommended workflow
@@ -162,7 +162,8 @@ cd confidence-backend
 
 - `confidence-backend/main.py` is the gateway entrypoint.
 - `workers/tasks.py` contains the core asynchronous scoring workflow.
-- `ml/models/fusion.py` is the prototype multimodal fusion model.
+- `ml/vision/blendshapes.py`, `ml/audio/prosody.py` and `ml/text/lexical.py`
+  produce the measured signals; `ml/profile.py` turns them into the report.
 - `confidence-speaker/src/screens/` contains the main user experiences.
 - `confidence-speaker/src/utils/useAudioPipeline.js` owns microphone capture,
   resampling and the analysis WebSocket. See `docs/audio-pipeline.md` before

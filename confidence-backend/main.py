@@ -255,7 +255,11 @@ class SessionCreate(BaseModel):
 
 
 class FeedbackCreate(BaseModel):
-    session_id: int
+    # Optional: a session whose history row failed to persist still produces
+    # usable feedback, and the calibration fit reads only the score pair. The
+    # client previously sent 0 in that case, which fabricated a reference to a
+    # session that never existed.
+    session_id: Optional[int] = None
     user_id: str = Field(min_length=1, max_length=128)
     perceived_score: float = Field(ge=0.0, le=100.0)
     ai_score: float = Field(ge=0.0, le=100.0)

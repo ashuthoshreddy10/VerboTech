@@ -10,9 +10,9 @@ flowchart TD
   C[Vision Tensors] --> D[Vision Formatter]
   B --> E[Celery Worker]
   D --> E
-  E --> F[HuBERT Audio Encoder]
-  E --> G[TCN Vision Encoder]
-  F --> H[Fusion Scoring Head]
+  E --> F[VAD + ASR + prosody]
+  E --> G[Blendshape + lexical analysis]
+  F --> H[Weighted fusion]
   G --> H
   H --> I[Calibration & Personalization]
   I --> J[Confidence Score]
@@ -31,14 +31,14 @@ The frontend captures raw audio at 16 kHz and streams it as binary chunks. On th
 
 The browser sends MediaPipe-derived facial and posture tensors in JSON form. The worker:
 
-- Converts the JSON payload into a PyTorch tensor.
-- Applies padding or zero-filled defaults if visual frames are missing.
-- Produces a `torch.FloatTensor` shaped for the TCN model.
+- Validates the frame width against the blendshape wire contract.
+- Drops the modality outright when frames are missing or malformed, rather
+  than padding with zeros that would read as a motionless face.
 
 ### Step 3: Prosody
 
-> As with the vision TCN, the HuBERT encoder in `ml/models/hubert_audio.py`
-> is **not in the scoring path**. What runs is `ml/audio/prosody.py`.
+> Prosody is measured directly from the signal by `ml/audio/prosody.py`.
+> There is no learned audio encoder in the scoring path.
 
 Pitch is tracked with probabilistic YIN and reported in **semitones relative
 to the speaker's own median**, so vocal register cancels out - in Hz the same
@@ -57,11 +57,10 @@ whether the audio is analysable at all.
 
 ### Step 4: Facial behaviour from blendshapes
 
-> The TCN in `ml/models/tcn_vision.py` is **not currently in the scoring
-> path**. `MultimodalConfidenceNetwork` has no callers and no trained
-> weights. What runs today is the deterministic analysis below; see
-> [Expression Analysis](expression-analysis.md) for the full design and the
-> staged plan for getting a learned model back in.
+> What runs is the deterministic analysis below. A TCN over these
+> blendshapes is the natural first temporal model, but it is Phase 7 in
+> [Expression Analysis](expression-analysis.md) — gated on having enough
+> rated sessions to show the features carry signal.
 
 The client streams 52 MediaPipe blendshape coefficients plus head pose at
 15 Hz. Because blendshapes are solved from the pose-aligned canonical mesh,
@@ -97,52 +96,32 @@ unevenly, so an empty filler count may be a fluent speaker or a tidy decoder,
 and the payload says which it cannot distinguish rather than treating silence
 as success.
 
-### Step 5: Fusion Model
+### Step 5: Weighted fusion
 
-The `ml/models/fusion.py` architecture fuses audio and vision embeddings:
+The per-modality scores are combined by `workers/tasks.py` as a weighted mean,
+renormalised over whichever modalities were actually measured, then passed
+through the learned calibration in `ml/calibration.py`.
 
-- audio feature vector from HuBERT
-- vision feature vector from TCN
-- cross-modal concatenation
-- final dense layers with dropout and normalization
-
-The model outputs a scalar score in a 0-100 range.
+There is no neural fusion head. A HuBERT + TCN + fusion network was scaffolded
+early on but never trained and never called, so it was removed rather than
+left implying a capability the system did not have; see
+[Expression Analysis](expression-analysis.md). The temporal model that would
+replace this weighted mean is Phase 7 there, gated on having enough rated
+sessions to prove the features carry signal.
 
 ### Step 6: Calibration and Personalization
 
-A production-ready confidence score is derived by combining raw model output with heuristic anchors:
-
-- RMS and average volume
-- zero-crossing rate
-- pitch variance
-- facial behaviour signals (gaze proportion, expression variability, steadiness)
-
-The worker also computes a personalization delta based on user-specific baselines stored in `UserBaseline`.
-
-## Current Model Components
-
-### `ml/models/hubert_audio.py`
-
-Wraps HuBERT inference and audio encoding logic.
-
-### `ml/models/tcn_vision.py`
-
-Encodes temporal landmark sequences into a dense feature vector.
-
-### `ml/models/fusion.py`
-
-Implements the multimodal fusion head. The current prototype uses:
-
-- `HubertModel.from_pretrained("facebook/hubert-base-ls960")`
-- convolutional temporal processing for vision
-- dropout and layer normalization for robust scoring
+The score is mapped onto the perceived scale by `ml/calibration.py`, which is
+an identity until enough user ratings exist to fit anything, and which
+refuses a fit that does not beat leaving the score alone. A personalization
+delta is then computed against the user's stored `UserBaseline`.
 
 ## Training vs Inference
 
 In the current repository, the pipeline is optimized for inference. A production version should split training into:
 
 - data ingestion pipeline
-- supervised learning for the fusion head
+- supervised learning for the calibration layer, and later the weights
 - periodic evaluation against a labeled public-speaking corpus
 
 ## Quality Assurance
@@ -176,8 +155,9 @@ system understood the problem, the number just did not reflect it.
 
 ### How it works now
 
-The question travels with the `finish` frame, and `ml/llm/relevance.py` asks
-the configured LLM to rate 0-100 how well the answer addresses it.
+The question travels with the `finish` frame, and `ml/llm/assessment.py` asks
+the configured LLM to rate 0-100 how well the answer addresses it - returning
+the coaching critique from the same call.
 
 Lexical methods were considered and rejected. Interview prompts are short and
 generic ("Tell me about yourself"), so a genuinely excellent answer shares

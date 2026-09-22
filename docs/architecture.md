@@ -9,7 +9,7 @@ VerboTech is organized as a modular multimodal inference platform. It separates 
 - **Frontend** — React + Vite app that captures microphone audio and MediaPipe vision tensors in-browser.
 - **API Gateway** — FastAPI service handling WebSocket ingestion, REST session management, and request routing.
 - **Asynchronous Worker Layer** — Celery workers process heavy inference asynchronously to keep the gateway responsive.
-- **ML Inference** — PyTorch-based fusion model combining HuBERT audio embeddings, TCN vision embeddings, and personalization logic.
+- **ML Inference** — deterministic signal extraction (Silero VAD, prosody, facial blendshapes, lexical analysis) combined by a weighted, renormalising fusion and a learned calibration layer.
 - **Storage** — Persistent session data storage and optional artifact blob storage.
 
 ```mermaid
@@ -26,14 +26,16 @@ flowchart LR
 
   subgraph Worker
     E --> F[Celery Worker]
-    F --> G[PyTorch Fusion Model]
+    F --> G[Weighted fusion + calibration]
     G --> D
   end
 
   subgraph ML
-    G --> H[HuBERT Audio Encoder]
-    G --> I[TCN Vision Encoder]
-    G --> J[Personalization & Calibration]
+    F --> H[Silero VAD + ASR]
+    F --> I[Prosody / blendshapes / lexical]
+    H --> G
+    I --> G
+    G --> J[Personalization baseline]
   end
 ```
 
@@ -53,10 +55,15 @@ confidence-backend/
   workers/
     celery_app.py      # Celery broker/backend configuration
     tasks.py           # Async inference and personalization workflow
-  ml/models/
-    fusion.py          # Multimodal model architecture
-    hubert_audio.py    # Audio feature extraction wrapper
-    tcn_vision.py      # Vision feature extraction wrapper
+  ml/
+    vad/               # Silero VAD (ONNX) streaming session
+    asr/               # NVIDIA NIM client + local Whisper fallback
+    audio/prosody.py   # Pitch, pace, dynamics
+    vision/blendshapes.py  # Facial behaviour from MediaPipe blendshapes
+    text/lexical.py    # Fillers, hedging, structure
+    llm/               # Relevance + critique, follow-up questions
+    profile.py         # Assembles the measured findings
+    calibration.py     # Learned score calibration
 ```
 
 ### Frontend Structure
@@ -93,7 +100,8 @@ When the session completes, the gateway dispatches a Celery background task (`pr
 The worker performs heavy model computation outside the request thread:
 - Raw audio is deserialized and standardized.
 - Vision tensors are formatted and padded.
-- A PyTorch fusion model returns a base confidence score.
+- Per-modality scores are combined by a weighted mean, renormalised over
+  whichever modalities were measurable.
 - A calibration layer adjusts scores with acoustic and visual anchors.
 - The result is returned to the gateway or persisted to storage.
 
@@ -129,7 +137,13 @@ Celery is a proven pattern for Python async workloads. Redis is lightweight, eas
 
 ### Why multimodal fusion?
 
-Public speaking performance is inherently multimodal. Combining voice embeddings with visual engagement signals reduces single-modality bias and improves confidence score robustness.
+Public speaking performance is inherently multimodal, and combining vocal,
+visual and lexical evidence reduces single-modality bias. The fusion is a
+weighted mean over independently-measured signals rather than a learned head:
+a neural fusion network was scaffolded early on, never trained and never
+called, and has been removed. See
+[Expression Analysis](expression-analysis.md) for what each modality measures
+and the staged plan for a learned model.
 
 ### Why SQLite in development but PostgreSQL in production?
 

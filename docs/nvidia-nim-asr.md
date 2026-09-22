@@ -20,7 +20,7 @@ This document outlines the architecture, deployment instructions, environment co
                  │                             │
                  ▼                             ├── VAD (Silero)
        NVIDIA NIM Realtime (:9000)             ├── RNNoise (Denoise)
-     /v1/realtime?intent=transcription        └── HuBERT Embeddings
+     /v1/realtime?intent=transcription        └── Prosody signals
                  │
        ┌─────────┴────────┐
        │                  │
@@ -31,11 +31,11 @@ This document outlines the architecture, deployment instructions, environment co
                           │
                  ┌────────┼────────┐
                  ▼        ▼        ▼
-              HuBERT    Vision   Semantic (NVIDIA ASR Signal)
+             Prosody    Vision   Semantic (NVIDIA ASR Signal)
                  │        │        │
                  └────────┼────────┘
                           ▼
-                   Multimodal Fusion
+                   Weighted fusion
                           │
                           ▼
                    Feedback & Scoring
@@ -44,7 +44,7 @@ This document outlines the architecture, deployment instructions, environment co
 ### Key Integration Characteristics
 - **Network Boundaries**: VerboTech FastAPI backend establishes an authenticated server-side WebSocket connection to the remote Cloud GPU VM running the NVIDIA NIM Speech container.
 - **Audio Processing**: Converts browser Float32 PCM audio to signed `int16` PCM16 data, buffered at a configurable 160 ms target (`NVIDIA_NIM_CHUNK_MS=160`).
-- **Signal Role**: NVIDIA ASR provides the transcription signal used by the semantic analysis layer while leaving acoustic (VAD/RNNoise/HuBERT) and visual (MediaPipe/TCN) feature extraction 100% unchanged.
+- **Signal Role**: NVIDIA ASR provides the transcription used by the relevance and lexical layers, leaving acoustic (VAD + prosody) and visual (MediaPipe blendshape) analysis unchanged.
 
 ---
 

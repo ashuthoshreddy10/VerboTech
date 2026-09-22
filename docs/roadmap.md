@@ -6,7 +6,9 @@ This roadmap outlines strategic product and technical milestones for VerboTech.
 
 - Establish browser-based audio + vision telemetry capture.
 - Implement FastAPI gateway and Celery worker architecture.
-- Build initial confidence scoring pipeline with HuBERT and TCN fusion.
+- Build the initial confidence scoring pipeline. (The HuBERT/TCN fusion
+  network scaffolded here was never trained and has since been removed in
+  favour of measured signals; see `docs/expression-analysis.md`.)
 - Deliver session history, feedback capture, and user profile capabilities.
 - Validate local development flow and document the architecture.
 

@@ -30,7 +30,7 @@ scoring them zero is genuinely good and should survive into the new design.
 ### The deep-learning stack is dead code
 
 `MultimodalConfidenceNetwork` in `ml/models/fusion.py` — HuBERT + TCN + fusion
-head — is **never called**. `get_multimodal_predictor()` has no callers, and
+head — was **never called** (it has since been deleted; see below). `get_multimodal_predictor()` has no callers, and
 `load_state_dict` appears nowhere in the repository. Its `fusion_layer` is
 randomly initialised, so even if it were invoked it would emit a random number
 scaled to 0–100. `train.py` writes `confidence_model.joblib`, which nothing

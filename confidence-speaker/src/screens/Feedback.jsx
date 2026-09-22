@@ -127,7 +127,9 @@ function Feedback({ result, situation, onRetry, onViewHistory }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          session_id: result.id || 0,
+          // null, not 0: a session that failed to persist has no id, and
+          // 0 would point at a row that does not exist.
+          session_id: result.id ?? null,
           user_id: auth.currentUser?.uid || "guest",
           perceived_score: rating === 'good' ? (displayScore || 70) : 40,
           ai_score: displayScore || 0,
