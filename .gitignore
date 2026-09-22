@@ -1,8 +1,14 @@
 .env
 .venv
+# A second virtualenv lives in confidence-backend/ on some machines;
+# without this a `git add -A` would commit the whole thing.
+venv/
 node_modules
 dist
 __pycache__/
 *.pyc
 *.db
 scratch/
+# Docker / local compose overrides
+.env.docker
+docker-compose.override.yml

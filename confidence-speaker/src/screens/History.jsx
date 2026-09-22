@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getSessions } from "../utils/storage";
 import { useNavigate } from "react-router-dom";
 import { motion as Motion } from "framer-motion";
-import { Clock, Activity, TrendingDown, ArrowLeft, Copy, BarChart2, Calendar } from "lucide-react";
+import { Clock, Activity, TrendingDown, TrendingUp, ArrowLeft, Copy, BarChart2, Calendar, LineChart } from "lucide-react";
 
 export default function History() {
   const [sessions, setSessions] = useState([]);
@@ -32,6 +32,13 @@ export default function History() {
   const drop = casualAvg !== null && evalAvg !== null ? casualAvg - evalAvg : null;
 
   const overallAvg = safeAvg(sessions.map(s => s.avgConfidence ?? s.confidence ?? 0));
+
+  // Movement against the user's own baseline - the number that says whether
+  // practice is working, rather than how they did on one prompt.
+  const deltas = sessions
+    .map((s) => s.deltaConfidenceVsCasual)
+    .filter((d) => typeof d === "number" && Number.isFinite(d));
+  const avgDelta = deltas.length ? safeAvg(deltas) : null;
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -63,6 +70,9 @@ export default function History() {
           <div style={{ display: "flex", gap: "12px" }}>
             <button className="btn btn-secondary" onClick={() => navigate("/")}>
               <ArrowLeft size={16} /> Dashboard
+            </button>
+            <button className="btn btn-secondary" onClick={() => navigate("/trends")}>
+              <LineChart size={16} /> Trends
             </button>
             <button className="btn btn-secondary" onClick={async () => {
               const data = await getSessions();
@@ -110,6 +120,33 @@ export default function History() {
                 </div>
               </Motion.div>
 
+              {avgDelta !== null && (
+                <Motion.div
+                  variants={itemVariants}
+                  className="card"
+                  style={{ padding: "24px", cursor: "pointer" }}
+                  onClick={() => navigate("/trends")}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--text-secondary)", marginBottom: "12px" }}>
+                    {avgDelta >= 0 ? <TrendingUp size={18} /> : <TrendingDown size={18} />}
+                    <span>Average vs Baseline</span>
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "3rem",
+                      fontWeight: 700,
+                      lineHeight: 1,
+                      color: avgDelta >= 0 ? "var(--success)" : "var(--danger)",
+                    }}
+                  >
+                    {avgDelta >= 0 ? "+" : ""}{avgDelta.toFixed(1)}
+                  </div>
+                  <div style={{ fontSize: "0.8rem", color: "var(--text-tertiary)", marginTop: "8px" }}>
+                    across {deltas.length} scored session{deltas.length === 1 ? "" : "s"} · view trend
+                  </div>
+                </Motion.div>
+              )}
+
               {drop !== null && drop > 0 && (
                 <Motion.div variants={itemVariants} className="card" style={{ padding: "24px", borderColor: "rgba(255, 107, 107, 0.3)", background: "rgba(255, 107, 107, 0.05)" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--danger)", marginBottom: "12px" }}>
@@ -127,6 +164,11 @@ export default function History() {
             <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
               {sessions.slice().reverse().map((s, i) => {
                 const conf = Math.round(s.avgConfidence ?? s.confidence ?? 0);
+                const sessionDelta =
+                  typeof s.deltaConfidenceVsCasual === "number" &&
+                  Number.isFinite(s.deltaConfidenceVsCasual)
+                    ? s.deltaConfidenceVsCasual
+                    : null;
                 return (
                   <Motion.div 
                     key={i} 
@@ -150,8 +192,26 @@ export default function History() {
                     </div>
                     
                     <div style={{ textAlign: "right" }}>
-                      <div style={{ fontSize: "1.5rem", fontWeight: 700, color: conf > 70 ? "var(--success)" : conf > 40 ? "#feca57" : "var(--danger)" }}>
-                        {conf}%
+                      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "flex-end", gap: "10px" }}>
+                        <div style={{ fontSize: "1.5rem", fontWeight: 700, color: conf > 70 ? "var(--success)" : conf > 40 ? "#feca57" : "var(--danger)" }}>
+                          {conf}%
+                        </div>
+                        {sessionDelta !== null && (
+                          <span
+                            title="Against your personal baseline"
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "3px",
+                              fontSize: "0.85rem",
+                              fontWeight: 600,
+                              color: sessionDelta >= 0 ? "var(--success)" : "var(--danger)",
+                            }}
+                          >
+                            {sessionDelta >= 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
+                            {sessionDelta >= 0 ? "+" : ""}{sessionDelta.toFixed(1)}
+                          </span>
+                        )}
                       </div>
                       <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>Acoustic Score</div>
                     </div>

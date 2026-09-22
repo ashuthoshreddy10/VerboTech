@@ -7,7 +7,7 @@ This guide helps new engineers get VerboTech running locally and understand the 
 - Windows / macOS / Linux
 - Node.js 20.x or newer
 - npm 10.x or newer
-- Python 3.11
+- Python 3.12 (3.11+ works)
 - Git
 - Redis for local worker queueing
 
@@ -43,11 +43,12 @@ npm install
 
 ### 5. Environment variables
 
-Copy the frontend `.env` file and configure runtime secrets.
+Both projects ship an `.env.example`. Copy each one and fill in the values;
+neither `.env` is committed.
 
 ```bash
-cd ../confidence-speaker
-copy .env .env.local
+cp confidence-backend/.env.example confidence-backend/.env
+cp confidence-speaker/.env.example confidence-speaker/.env
 ```
 
 Then confirm the following values:
@@ -63,6 +64,42 @@ For backend development, create a `.env` file with:
 REDIS_URL=redis://localhost:6379/0
 DATABASE_URL=sqlite:///./confidence.db
 ENVIRONMENT=development
+```
+
+SQLite is the default because it needs no setup. Every deployment uses
+PostgreSQL, and the driver is already installed, so pointing at one is just a
+connection string:
+
+```env
+DATABASE_URL=postgresql+psycopg://verbotech:verbotech@localhost:5432/verbotech
+```
+
+A `postgres://` URL from a managed provider works unedited — it is rewritten
+onto the psycopg 3 driver at startup. To run one locally:
+
+```bash
+docker run -d --name verbotech-pg \
+  -e POSTGRES_USER=verbotech -e POSTGRES_PASSWORD=verbotech -e POSTGRES_DB=verbotech \
+  -p 5432:5432 postgres:16-alpine
+```
+
+Tables and the additive column migrations are applied automatically at API
+startup, and the question bank is seeded, so there is no separate setup step.
+
+### 6. Verify the install
+
+```bash
+cd confidence-backend
+python -m unittest discover -s tests -t .    # VAD, scoring, auth and schema tests
+```
+
+The suite runs against whichever backend `DATABASE_URL` names. Running it once
+against Postgres before deploying is worth the minute it takes, since SQLite
+accepts things Postgres rejects:
+
+```bash
+DATABASE_URL=postgresql+psycopg://verbotech:verbotech@localhost:5432/verbotech \
+  python -m unittest discover -s tests -t .
 ```
 
 ## Running Locally
@@ -116,6 +153,10 @@ cd confidence-backend
 | Worker | `celery -A workers.celery_app worker --loglevel=info` | Start Celery worker |
 | Backend | `pip install -r requirements.txt` | Install backend deps |
 | Frontend | `npm install` | Install frontend deps |
+| Backend | `python -m unittest discover -s tests` | Run backend tests |
+| Backend | `python -m tests.test_stream_e2e` | End-to-end audio streaming check (server must be running) |
+| Frontend | `npm run lint` | Lint the React app |
+| Stack | `docker compose up --build` | Run the whole stack in containers |
 
 ## Onboarding Notes for Engineers
 
@@ -123,10 +164,13 @@ cd confidence-backend
 - `workers/tasks.py` contains the core asynchronous scoring workflow.
 - `ml/models/fusion.py` is the prototype multimodal fusion model.
 - `confidence-speaker/src/screens/` contains the main user experiences.
-- `confidence-speaker/src/utils/` contains capture and analytics helpers.
+- `confidence-speaker/src/utils/useAudioPipeline.js` owns microphone capture,
+  resampling and the analysis WebSocket. See `docs/audio-pipeline.md` before
+  changing anything in that path.
 
-## Recommended Local Improvements
+## Notes
 
-- Enable a local `.env.example` file for both frontend and backend.
-- Add `prestart` and `test` scripts for consistency.
-- Add a `docker-compose.override.yml` for local developer tooling.
+- Microphone capture requires a secure context. `http://localhost` qualifies;
+  any other host must be served over https, or `getUserMedia` is unavailable.
+- Redis is optional locally: with no broker reachable the API scores sessions
+  in a thread pool instead of dispatching to Celery.

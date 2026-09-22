@@ -22,13 +22,13 @@ class TestNvidiaLLM(unittest.TestCase):
     def test_factory_and_environment_config(self):
         """Test that get_llm_provider loads dynamic environment variables"""
         os.environ["LLM_PROVIDER"] = "nvidia"
-        os.environ["NVIDIA_LLM_MODEL"] = "nvidia/llama-3.3-nemotron-super-49b-v1.5"
+        os.environ["NVIDIA_LLM_MODEL"] = "nvidia/nemotron-3-super-120b-a12b"
         os.environ["NVIDIA_LLM_BASE_URL"] = "https://integrate.api.nvidia.com/v1"
         os.environ["NVIDIA_LLM_API_KEY"] = "mock-key-for-unit-testing"
 
         provider = get_llm_provider()
         self.assertIsInstance(provider, NvidiaLLMProvider)
-        self.assertEqual(provider.model, "nvidia/llama-3.3-nemotron-super-49b-v1.5")
+        self.assertEqual(provider.model, "nvidia/nemotron-3-super-120b-a12b")
         self.assertEqual(provider.base_url, "https://integrate.api.nvidia.com/v1")
         self.assertEqual(provider.api_key, "mock-key-for-unit-testing")
 
@@ -101,7 +101,7 @@ class TestNvidiaLLM(unittest.TestCase):
         provider = NvidiaLLMProvider(
             api_key="mock-test-key",
             base_url="https://integrate.api.nvidia.com/v1",
-            model="nvidia/llama-3.3-nemotron-super-49b-v1.5"
+            model="nvidia/nemotron-3-super-120b-a12b"
         )
 
         loop = asyncio.new_event_loop()

@@ -30,22 +30,31 @@ class FeedbackService:
         self,
         question_prompt: str,
         final_confidence: float,
-        transcript: str
+        transcript: str,
+        mode: str = "video"
     ) -> Optional[str]:
         """
-        Generates structured executive communications feedback based on acoustic confidence score and transcript.
+        Generates structured executive communications feedback based on acoustic confidence score, transcript, and mode.
         """
         actual_spoken_content = transcript.strip() if transcript and transcript.strip() else "(No audible speech detected)"
         
-        system_prompt = (
-            "You are an elite executive communications coach. Analyze the given transcript based on clarity, filler words, "
-            "and narrative structure. If the transcript is empty but telemetry was flagged, suggest the user check their "
-            "microphone levels. If the transcript is present, be actionable and precise. Maximum 2 sentences."
-        )
+        if mode == "voice":
+            system_prompt = (
+                "You are an elite executive communications coach. Analyze the given transcript based on vocal clarity, filler words, "
+                "pacing, and narrative structure for a Voice-Only practice session (no video evaluated). If the transcript is empty, "
+                "suggest checking microphone levels. If present, give precise, actionable feedback on verbal delivery. Maximum 2 sentences."
+            )
+        else:
+            system_prompt = (
+                "You are an elite executive communications coach. Analyze the given transcript based on clarity, filler words, "
+                "and narrative structure. If the transcript is empty but telemetry was flagged, suggest the user check their "
+                "microphone levels. If the transcript is present, be actionable and precise. Maximum 2 sentences."
+            )
         
         user_prompt = (
             f'Prompt: "{question_prompt}"\n'
-            f'Acoustic Score: {final_confidence}/100\n'
+            f'Mode: {mode.title()}\n'
+            f'Acoustic/Communication Score: {final_confidence}/100\n'
             f'Transcript: "{actual_spoken_content}"\n'
             'Provide actionable critique.'
         )

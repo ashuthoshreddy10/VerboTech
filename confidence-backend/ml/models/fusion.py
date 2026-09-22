@@ -1,7 +1,12 @@
+import logging
+
 import torch
 import torch.nn as nn
 from transformers import HubertModel
+
 from ml.models.tcn_vision import TemporalConvNet
+
+logger = logging.getLogger(__name__)
 
 class MultimodalConfidenceNetwork(nn.Module):
     def __init__(self):
@@ -48,8 +53,8 @@ _predictor = None
 def get_multimodal_predictor():
     global _predictor
     if _predictor is None:
-        print("Loading Multimodal Fusion Model into memory...")
+        logger.info("Loading Multimodal Fusion Model into memory...")
         _predictor = MultimodalConfidenceNetwork()
         _predictor.eval() 
-        print("Multimodal Fusion Model loaded successfully.")
+        logger.info("Multimodal Fusion Model loaded successfully.")
     return _predictor

@@ -46,49 +46,49 @@ flowchart LR
 
 ### Option 1: Docker + Docker Compose
 
-A containerized deployment provides repeatable infrastructure and simpler local parity.
+The stack is defined in `docker-compose.yml` at the repository root — Postgres,
+Redis, the API, the Celery worker, the reminder job and the nginx-served SPA.
+Use that file rather than a snippet copied from this page, which will drift.
 
-```yaml
-version: '3.8'
-services:
-  redis:
-    image: redis:7-alpine
-    ports:
-      - 6379:6379
-
-  db:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_USER: verbotech
-      POSTGRES_PASSWORD: changeme
-      POSTGRES_DB: verbotech
-    ports:
-      - 5432:5432
-
-  backend:
-    build: ./confidence-backend
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
-    volumes:
-      - ./confidence-backend:/app
-    environment:
-      REDIS_URL: redis://redis:6379/0
-      DATABASE_URL: postgres://verbotech:changeme@db:5432/verbotech
-    ports:
-      - 8000:8000
-    depends_on:
-      - redis
-      - db
-
-  worker:
-    build: ./confidence-backend
-    command: celery -A workers.celery_app worker --loglevel=info
-    environment:
-      REDIS_URL: redis://redis:6379/0
-      DATABASE_URL: postgres://verbotech:changeme@db:5432/verbotech
-    depends_on:
-      - redis
-      - db
+```bash
+cp .env.docker.example .env      # then set POSTGRES_PASSWORD and FIREBASE_PROJECT_ID
+docker compose up --build
 ```
+
+The SPA is then on `http://localhost:8080` and proxies `/api` and `/ws` to the
+API, so the browser only ever talks to one origin.
+
+**The database.** Compose builds `DATABASE_URL` from `POSTGRES_USER`,
+`POSTGRES_PASSWORD` and `POSTGRES_DB`. `POSTGRES_PASSWORD` deliberately has no
+default: compose refuses to start without it rather than bringing up a database
+with a blank password. The API, worker and reminder services all wait on the
+Postgres healthcheck, which probes the application database by name — the
+default probe checks a database named after the OS user, which does not exist
+here, and so reports healthy while the real one is still initialising.
+
+Set `DATABASE_URL` explicitly only to use a database outside compose, such as a
+managed instance; it overrides the values above.
+
+### Pointing at managed PostgreSQL
+
+Paste the provider's connection string unedited. Heroku, Render, Railway and
+Supabase issue `postgres://` URLs, which SQLAlchemy 2 rejects, and a bare
+`postgresql://` URL resolves to psycopg2, which this project does not install.
+`db.py` rewrites both onto `postgresql+psycopg://` at startup.
+
+Tune the pool to the instance: `DB_POOL_SIZE` (default 10) and
+`DB_MAX_OVERFLOW` (20) are per process, so the ceiling is roughly
+`(pool + overflow) x api replicas + worker concurrency`. Keep that comfortably
+under the server's `max_connections` — a small managed instance often allows
+only 20-100 — or add PgBouncer.
+
+### Schema management
+
+`init_db()` runs at API startup: it creates missing tables and applies the
+additive column migrations in `db.py`, which run on both SQLite and Postgres.
+That covers the additive changes made so far. Anything destructive — dropping
+or renaming a column, changing a type, backfilling — needs a real migration
+tool; Alembic is the natural fit and is not yet set up.
 
 ### Option 2: Managed Hosting
 

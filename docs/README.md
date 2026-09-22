@@ -6,7 +6,11 @@ Welcome to the VerboTech technical documentation hub. This repository is designe
 
 - [Architecture](architecture.md)
 - [API Reference](api.md)
+- [Audio Pipeline](audio-pipeline.md)
+- [Notifications & Replay](notifications.md)
 - [ML Pipeline](ml-pipeline.md)
+- [Expression Analysis](expression-analysis.md)
+- [NVIDIA NIM ASR](nvidia-nim-asr.md)
 - [Deployment](deployment.md)
 - [Setup & Onboarding](setup.md)
 - [Environment Variables](environment.md)

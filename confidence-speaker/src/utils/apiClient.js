@@ -1,0 +1,114 @@
+import { auth } from "./firebase";
+import { BACKEND_URL } from "../config";
+
+/**
+ * Every REST endpoint that touches session/feedback data or triggers an LLM
+ * call now requires a Firebase ID token; the backend verifies it against
+ * Google's public certs and rejects anything else with 401. This is the one
+ * place that attaches it, so no call site can forget.
+ *
+ * `getIdToken()` (no force-refresh) is intentional: the Firebase SDK already
+ * refreshes the cached token transparently as it nears expiry, so this never
+ * makes an extra network round-trip for a token that is still valid.
+ */
+async function getAuthHeader() {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Not signed in.");
+  }
+  const token = await user.getIdToken();
+  return { Authorization: `Bearer ${token}` };
+}
+
+/**
+ * fetch() wrapper that attaches the current user's ID token.
+ * Throws before making a request if nobody is signed in, so callers get a
+ * clear error instead of a confusing 401 from the server.
+ */
+export async function authorizedFetch(path, options = {}) {
+  const authHeader = await getAuthHeader();
+  return fetch(`${BACKEND_URL}${path}`, {
+    ...options,
+    headers: {
+      ...(options.headers || {}),
+      ...authHeader,
+    },
+  });
+}
+
+/**
+ * The browser's UTC offset in minutes, in the sign convention the server
+ * expects (positive east of Greenwich).
+ *
+ * `Date.getTimezoneOffset()` returns the opposite sign to everything else -
+ * it is minutes to ADD to local time to reach UTC, so India (UTC+5:30)
+ * reports -330. Negating it here keeps the wire format conventional and the
+ * server's clamp to real-world offsets meaningful.
+ */
+export function utcOffsetMinutes() {
+  return -new Date().getTimezoneOffset();
+}
+
+/** The practice library, optionally filtered. */
+export async function fetchQuestions({ category, difficulty } = {}) {
+  const params = new URLSearchParams();
+  if (category) params.set("category", category);
+  if (difficulty) params.set("difficulty", difficulty);
+  const qs = params.toString();
+  const res = await authorizedFetch(`/api/questions${qs ? `?${qs}` : ""}`);
+  if (!res.ok) throw new Error(`Could not load questions (${res.status})`);
+  return res.json();
+}
+
+/** Today's challenge plus the user's streak state. */
+export async function fetchDailyChallenge() {
+  const res = await authorizedFetch(`/api/daily?tz_offset=${utcOffsetMinutes()}`);
+  if (!res.ok) throw new Error(`Could not load the daily challenge (${res.status})`);
+  return res.json();
+}
+
+/** The signed-in user's streak state on its own. */
+export async function fetchStreak() {
+  const res = await authorizedFetch(`/api/streak?tz_offset=${utcOffsetMinutes()}`);
+  if (!res.ok) throw new Error(`Could not load streak (${res.status})`);
+  return res.json();
+}
+
+/**
+ * The interviewer's follow-up question for conversational mode.
+ *
+ * Resolves to null whenever no follow-up could be written - the LLM was
+ * unreachable, or there was nothing in the answer to probe. The caller ends
+ * the interview in that case rather than asking something generic.
+ */
+export async function fetchFollowUpQuestion({ questionPrompt, transcript, mode, relevance }) {
+  try {
+    const res = await authorizedFetch("/api/follow-up", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        questionPrompt: questionPrompt || "",
+        transcript: transcript || "",
+        mode: mode || "video",
+        relevance: typeof relevance === "number" ? relevance : null,
+      }),
+    });
+    if (!res.ok) return null;
+    return (await res.json())?.question ?? null;
+  } catch (err) {
+    console.warn("Follow-up question unavailable:", err);
+    return null;
+  }
+}
+
+/** ID token for the WebSocket handshake, or null if nobody is signed in. */
+export async function getCurrentIdToken() {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken();
+  } catch (err) {
+    console.error("Failed to fetch ID token:", err);
+    return null;
+  }
+}

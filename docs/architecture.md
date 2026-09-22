@@ -131,9 +131,20 @@ Celery is a proven pattern for Python async workloads. Redis is lightweight, eas
 
 Public speaking performance is inherently multimodal. Combining voice embeddings with visual engagement signals reduces single-modality bias and improves confidence score robustness.
 
-### Why SQLite in development?
+### Why SQLite in development but PostgreSQL in production?
 
-SQLite simplifies onboarding and local development. For production, PostgreSQL is the recommended target for reliability, concurrency, and analytics.
+SQLite needs no setup, which keeps a first checkout to one command. It cannot
+back a deployment though: it serialises writes behind a single lock and lives
+on one container's filesystem, so a second API replica would neither see the
+same data nor be able to write concurrently.
+
+Both are supported by the same models and the same additive migration path,
+and the test suite runs against either — `DATABASE_URL=postgresql+psycopg://...
+python -m unittest ...`. Running it on Postgres before deploying is worth the
+minute it takes, because SQLite is forgiving in ways Postgres is not: it
+accepts a timezone-aware datetime into a naive column and compares mismatched
+types, where Postgres rejects or silently shifts them. `tests/test_database.py`
+pins the differences that actually caused problems.
 
 ## Scaling / System Design Explanation
 

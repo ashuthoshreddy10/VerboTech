@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
+import {
+  VISION_FRAME_HZ,
+  buildVisionFrame,
+  eulerFromMatrix,
+} from "./blendshapes";
+
 export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
   const videoRef = useRef(null);
   const landmarkerRef = useRef(null);
@@ -37,17 +43,29 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
 
     let stream;
     let cancelled = false;
+    let retryTimer = null;
 
     async function init() {
       try {
+        if (cancelled) return;
+
         if (!videoRef.current) {
-          setTimeout(init, 100);
+          // The <video> element mounts in the same commit as this effect, so a
+          // short retry is expected. The handle is tracked so an unmount during
+          // the wait does not leave a timer (and a camera request) behind.
+          retryTimer = setTimeout(init, 100);
           return;
         }
 
         const video = videoRef.current;
 
         stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        if (cancelled) {
+          // StrictMode's double-invoked effect can cancel while this await is
+          // pending; release the camera rather than leaving the light on.
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         video.srcObject = stream;
         video.muted = true;
         video.playsInline = true;
@@ -73,6 +91,12 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
             },
             runningMode: "VIDEO",
             numFaces: 1,
+            // The two outputs this analyser is actually built on. Without
+            // them the only signal available is raw landmark coordinates,
+            // which move with the head and the camera rather than with the
+            // expression.
+            outputFaceBlendshapes: true,
+            outputFacialTransformationMatrixes: true,
           });
 
         const analyze = () => {
@@ -93,16 +117,14 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
               }
             } else {
               const lm = result.faceLandmarks[0];
+              const blendshapes = result.faceBlendshapes?.[0]?.categories || [];
+              const matrixData = result.facialTransformationMatrixes?.[0]?.data;
 
               if (lm[1] && lm[13] && lm[14]) {
-                const noseX = lm[1].x;
-                const cheekLeft = lm[234] ? lm[234].x : 0.2;
-                const cheekRight = lm[454] ? lm[454].x : 0.8;
-
-                // Head pose yaw balance
-                const leftDist = Math.abs(noseX - cheekLeft);
-                const rightDist = Math.abs(cheekRight - noseX);
-                const yawImbalance = Math.abs(leftDist - rightDist) / (leftDist + rightDist + 1e-6);
+                // Real head orientation, rather than inferring yaw from where
+                // the nose sits horizontally - that could not distinguish a
+                // turned head from someone seated off-centre.
+                const { yaw, pitch } = eulerFromMatrix(matrixData);
 
                 // Iris gaze vector check (if iris landmarks available)
                 let irisAligned = true;
@@ -118,9 +140,9 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
 
                 // Instant frame status
                 let frameGaze = "Good";
-                if (yawImbalance > 0.35) {
+                if (Math.abs(yaw) > 25 || Math.abs(pitch) > 22) {
                   frameGaze = "Off-Camera";
-                } else if (!irisAligned || noseX < 0.40 || noseX > 0.60) {
+                } else if (!irisAligned || Math.abs(yaw) > 12 || Math.abs(pitch) > 12) {
                   frameGaze = "Low Alignment";
                 }
 
@@ -141,15 +163,27 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
                   eyeContact = "Low Alignment";
                 }
 
-                // Expressiveness Contextualization
-                const mouthOpen = Math.abs(lm[13].y - lm[14].y);
-                const browElev = (lm[70] && lm[300]) ? Math.abs(lm[70].y - lm[300].y) : 0.0;
-                
+                // Expressiveness from named blendshape activations rather
+                // than raw landmark y-deltas, which scaled with the distance
+                // from the camera: the same expression read as "Flat" when
+                // sitting back and "Expressive" when leaning in.
+                const shape = (name) =>
+                  blendshapes.find((c) => c.categoryName === name)?.score ?? 0;
+
+                const jawOpen = shape("jawOpen");
+                const smile = Math.max(shape("mouthSmileLeft"), shape("mouthSmileRight"));
+                const brow = Math.max(
+                  shape("browInnerUp"),
+                  shape("browOuterUpLeft"),
+                  shape("browOuterUpRight")
+                );
+                const activation = Math.max(jawOpen, smile, brow);
+
                 let expressiveness = "Flat";
                 if (!speechPresentRef.current) {
-                  expressiveness = (mouthOpen > 0.02 || browElev > 0.03) ? "Facial Activity (Silent)" : "Flat";
+                  expressiveness = activation > 0.15 ? "Facial Activity (Silent)" : "Flat";
                 } else {
-                  expressiveness = (mouthOpen > 0.022 || browElev > 0.025) ? "Expressive Communication" : "Flat";
+                  expressiveness = activation > 0.12 ? "Expressive Communication" : "Flat";
                 }
 
                 const last = lastMetricsRef.current;
@@ -161,13 +195,15 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
                   setFaceMetrics({ eyeContact, expressiveness });
                 }
 
-                // Stream Tensors to backend for TCN (throttled to 10Hz)
-                if (onTensors && result.faceLandmarks.length > 0) {
+                // Stream the blendshape frame to the backend. 15 Hz rather
+                // than the previous 10: a blink lasts 100-400 ms, so a 100 ms
+                // sampling interval missed a meaningful share of them. The
+                // backend derives per-minute rates from VISION_FRAME_HZ, so
+                // the two constants have to move together.
+                if (onTensors && blendshapes.length > 0) {
                   if (!landmarkerRef.current.lastSendTime) landmarkerRef.current.lastSendTime = 0;
-                  if (now - landmarkerRef.current.lastSendTime > 100) {
-                    const tensor = lm.map(p => [p.x, p.y, p.z]).flat().slice(0, 52);
-                    while (tensor.length < 52) tensor.push(0.0);
-                    onTensors(tensor);
+                  if (now - landmarkerRef.current.lastSendTime > 1000 / VISION_FRAME_HZ) {
+                    onTensors(buildVisionFrame(blendshapes, matrixData));
                     landmarkerRef.current.lastSendTime = now;
                   }
                 }
@@ -188,10 +224,25 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
 
     init();
 
+    const videoEl = videoRef.current;
+
     return () => {
       cancelled = true;
+      clearTimeout(retryTimer);
       cancelAnimationFrame(rafRef.current);
+      if (videoEl) videoEl.srcObject = null;
       if (stream) stream.getTracks().forEach((t) => t.stop());
+      // The WASM landmarker holds a GPU/WASM context that is not reclaimed by
+      // GC alone; releasing it prevents a leak across repeated sessions.
+      if (landmarkerRef.current) {
+        try {
+          landmarkerRef.current.close?.();
+        } catch {
+          /* already disposed */
+        }
+        landmarkerRef.current = null;
+      }
+      windowRef.current = [];
     };
   }, [enabled, onTensors]);
 

@@ -19,7 +19,7 @@ class NvidiaLLMProvider(LLMProvider):
     ):
         self.api_key = api_key or os.getenv("NVIDIA_LLM_API_KEY", "")
         self.base_url = (base_url or os.getenv("NVIDIA_LLM_BASE_URL", "https://integrate.api.nvidia.com/v1")).rstrip("/")
-        self.model = model or os.getenv("NVIDIA_LLM_MODEL", "nvidia/llama-3.3-nemotron-super-49b-v1.5")
+        self.model = model or os.getenv("NVIDIA_LLM_MODEL", "nvidia/nemotron-3-super-120b-a12b")
         self.timeout = timeout
 
     async def chat(
@@ -69,7 +69,30 @@ class NvidiaLLMProvider(LLMProvider):
                     return ""
             except urllib.error.HTTPError as e:
                 error_body = e.read().decode("utf-8", errors="ignore")
-                logger.error(f"[NVIDIA LLM] HTTP Error {e.code}: {e.reason} - {error_body}")
+                if e.code in (404, 410):
+                    # NVIDIA retires hosted models on a published schedule. The
+                    # symptom is an empty critique card, which looks like a bug
+                    # in this app, so name the real cause and the fix.
+                    logger.error(
+                        "[NVIDIA LLM] Model %r is unavailable (HTTP %d). It has most "
+                        "likely reached end of life - set NVIDIA_LLM_MODEL to a current "
+                        "model (GET %s/models lists them). Response: %s",
+                        self.model,
+                        e.code,
+                        self.base_url,
+                        error_body[:300],
+                    )
+                elif e.code in (401, 403):
+                    logger.error(
+                        "[NVIDIA LLM] Authentication rejected (HTTP %d). Check "
+                        "NVIDIA_LLM_API_KEY. Response: %s",
+                        e.code,
+                        error_body[:300],
+                    )
+                else:
+                    logger.error(
+                        "[NVIDIA LLM] HTTP %d %s - %s", e.code, e.reason, error_body[:300]
+                    )
                 return ""
             except Exception as e:
                 logger.error(f"[NVIDIA LLM] Connection Error: {e}")

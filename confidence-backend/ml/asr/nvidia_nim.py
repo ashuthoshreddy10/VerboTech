@@ -152,7 +152,7 @@ class NvidiaNimASRProvider(ASRProvider):
                     status="success"
                 )
 
-        except (ImportError, Exception) as e:
+        except Exception as e:  # includes ImportError when `websockets` is absent
             logger.warning(f"[NVIDIA NIM ASR] Realtime WS service unavailable/fallback triggered: {e}")
             # Fallback to local structured error response (or offline estimation)
             return NormalizedTranscript(

@@ -1,0 +1,14 @@
+# Optional heavyweight dependencies for the research models under ml/models/
+# (HuBERT audio encoder, TCN vision encoder, multimodal fusion head).
+#
+# These are NOT imported by the serving path - main.py and workers/tasks.py
+# score sessions from Silero VAD (ONNX) plus librosa features - so they are
+# deliberately kept out of requirements.txt to avoid adding ~2 GB to the
+# production image. Install them only to train or evaluate the fusion model:
+#
+#   pip install -r requirements.txt -r requirements-ml.txt
+
+-r requirements.txt
+
+torch==2.13.0
+transformers==4.57.1

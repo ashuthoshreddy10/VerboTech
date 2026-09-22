@@ -35,25 +35,67 @@ The browser sends MediaPipe-derived facial and posture tensors in JSON form. The
 - Applies padding or zero-filled defaults if visual frames are missing.
 - Produces a `torch.FloatTensor` shaped for the TCN model.
 
-### Step 3: Audio Embeddings with HuBERT
+### Step 3: Prosody
 
-HuBERT provides deep acoustic embeddings that capture fluency, energy, and spectral dynamics.
+> As with the vision TCN, the HuBERT encoder in `ml/models/hubert_audio.py`
+> is **not in the scoring path**. What runs is `ml/audio/prosody.py`.
 
-Typical landmarks:
+Pitch is tracked with probabilistic YIN and reported in **semitones relative
+to the speaker's own median**, so vocal register cancels out - in Hz the same
+musical interval measures about twice as large for a high voice as a low one.
 
-- speaking cadence
-- volume projection
-- voiced/unvoiced transitions
+Signals:
 
-### Step 4: Vision Embeddings with TCN
+- pitch median, variability and range (semitones)
+- monotone stretches, over a rolling 2 s window
+- speaking rate and its variability, from ASR word timings
+- loudness dynamics, and whether the recording clips
 
-A lightweight Temporal Convolutional Network processes landmark sequences and outputs engagement embeddings.
+Absolute loudness is measured but **not graded**: it is a property of the
+microphone and the distance from it, not of the speaker. It decides only
+whether the audio is analysable at all.
 
-Vision cues include:
+### Step 4: Facial behaviour from blendshapes
 
-- head stability
-- facial expressiveness
-- posture consistency
+> The TCN in `ml/models/tcn_vision.py` is **not currently in the scoring
+> path**. `MultimodalConfidenceNetwork` has no callers and no trained
+> weights. What runs today is the deterministic analysis below; see
+> [Expression Analysis](expression-analysis.md) for the full design and the
+> staged plan for getting a learned model back in.
+
+The client streams 52 MediaPipe blendshape coefficients plus head pose at
+15 Hz. Because blendshapes are solved from the pose-aligned canonical mesh,
+they are invariant to head rotation and camera distance - unlike the raw
+landmark coordinates previously sent, where leaning toward the camera
+rescaled every value.
+
+`ml/vision/blendshapes.py` derives named, observable signals:
+
+- expression variability, over the most active channels
+- gaze on camera, from real head pose rather than nose position
+- smile events, and whether the cheek raiser co-activates
+- brow activity and blink rate, counted as events rather than frames
+- jaw tension, symmetry, head steadiness
+
+These are behaviours, not inferred emotional states. The module deliberately
+does not attempt micro-expression detection, personality inference or
+discrete emotion labels, for reasons set out in the design document.
+
+### Step 4b: Lexical signals
+
+`ml/text/lexical.py` reads the transcript that relevance judging already
+produces, so it costs no extra model call:
+
+- filler and verbal-tic counts, with the phrases found
+- hedging density ("sort of", "I think", "maybe")
+- concrete detail: numbers, dates, proper nouns
+- vocabulary diversity, length-corrected
+- first-person share, and STAR structure - behavioural prompts only
+
+Fillers only ever count against an answer. ASR normalises disfluencies
+unevenly, so an empty filler count may be a fluent speaker or a tidy decoder,
+and the payload says which it cannot distinguish rather than treating silence
+as success.
 
 ### Step 5: Fusion Model
 
@@ -73,7 +115,7 @@ A production-ready confidence score is derived by combining raw model output wit
 - RMS and average volume
 - zero-crossing rate
 - pitch variance
-- visual stability
+- facial behaviour signals (gaze proportion, expression variability, steadiness)
 
 The worker also computes a personalization delta based on user-specific baselines stored in `UserBaseline`.
 
@@ -118,3 +160,102 @@ Key quality controls:
 - Export inference graphs to ONNX for low-latency deployment
 - Replace heuristic calibration with learned normalization
 - Add a semantic layer with ASR and transcript-level speaking quality
+
+## Relevance: does the answer address the question?
+
+Scoring originally measured only *how* someone spoke - vocal energy, pause
+structure, and word count. It never looked at *what* they said, because the
+question was never sent to the scorer at all: the WebSocket `finish` payload
+carried `user_id`, `is_onboarding` and `mode`, and nothing else.
+
+The "semantic" component was `50 + word_count * 2.5`, capped at 95, so roughly
+eighteen words of anything scored full marks for meaning. A fluent recital of
+an unrelated encyclopedia passage scored **85/100**. The LLM critique on the
+same session correctly described it as having "drifted from the prompt" - the
+system understood the problem, the number just did not reflect it.
+
+### How it works now
+
+The question travels with the `finish` frame, and `ml/llm/relevance.py` asks
+the configured LLM to rate 0-100 how well the answer addresses it.
+
+Lexical methods were considered and rejected. Interview prompts are short and
+generic ("Tell me about yourself"), so a genuinely excellent answer shares
+almost no vocabulary with the question - TF-IDF or keyword overlap would
+punish good answers and pass any sufficiently long off-topic one.
+
+### Relevance gates the score, it does not merely average into it
+
+A weighted mean let excellent delivery carry an off-topic answer into the 60s.
+Since answering a different question well is not a good answer, low relevance
+caps the total:
+
+| Relevance | Effect | `score_capped_by` |
+|---|---|---|
+| ≥ 70 | no cap | `null` |
+| 40-69 | capped at 75 | `partially_off_topic` |
+| < 40 | capped at 55 | `off_topic` |
+
+Thresholds are configurable (`RELEVANCE_POOR_BELOW`, `RELEVANCE_POOR_CAP`,
+`RELEVANCE_WEAK_BELOW`, `RELEVANCE_WEAK_CAP`). The Feedback screen explains
+any cap in words, because an unexplained 55 after a well-delivered answer is
+more confusing than a wrong 85.
+
+### When it cannot be judged
+
+Relevance is reported as **unavailable**, never as zero - the weights
+renormalise over the remaining modalities so an outage never costs a user
+marks, and the report says "Not assessed" rather than implying the content was
+checked.
+
+One transient `503 Service temporarily overloaded` from the provider was
+enough to drop the signal and let an off-topic answer score 96.2 in a live
+session, so `judge_relevance` retries a bounded number of times
+(`RELEVANCE_ATTEMPTS`, default 3) before giving up.
+
+### LLM cost per session
+
+Relevance and the coaching critique take the same two inputs - the question and
+the transcript - and differ only in what they return, so they are produced by a
+**single request** rather than two.
+
+| | LLM calls per scored session |
+|---|---|
+| Originally | 2 (relevance during scoring, critique from the Feedback screen) |
+| In development | 3 - StrictMode double-invoked the critique effect, and `isMounted` only guarded the `setState`, not the request |
+| Now | **1** |
+
+The Feedback screen reads the critique straight off the scoring result and only
+falls back to `POST /api/ai-feedback` for sessions scored before the merge, or
+where the assessment could not be made.
+
+Input tokens dominate the bill on a request of this shape, so the transcript is
+capped at `MAX_TRANSCRIPT_CHARS` (3000) and truncated *from the middle* - the
+opening establishes whether the question was engaged with and the close carries
+the conclusion, so the middle is the cheapest part to drop. Output is capped at
+`ASSESSMENT_MAX_TOKENS` (320), enough for a two-sentence critique plus the JSON
+envelope.
+
+Sessions with no speech never reach this stage at all: the validity gate
+returns before any content scoring, so a silent session costs nothing.
+
+Conversational mode adds **one** further call per session, and only when the
+user opted in: the follow-up question (`ml/llm/followup.py`). It reuses the
+same input bounds, and short-circuits without calling the model when there is
+no answer to probe. A failed request returns no completion, so its retries
+cost latency rather than spend.
+
+### Reading a reasoning model's replies
+
+Both the assessment and the follow-up ask for **JSON**, because the configured
+model reasons in plain prose rather than `<think>` tags. Asked for "the
+question only", it replied with its own scratchpad - *"We need to ask a
+follow-up question that steers back to..."* - and told to keep the question
+"under 30 words" it numbered them inline: *"Can(1) you2 share3 a4..."*. Both
+reached the interview screen during testing.
+
+The parser therefore prefers the JSON contract, falls back to the last quoted
+question (reasoning models narrate, then quote the answer), and rejects a
+candidate that describes itself, counts its own words, or was cut off
+mid-sentence by the token ceiling. A rejected reply is retried; if none
+survives, the round is skipped rather than shown.

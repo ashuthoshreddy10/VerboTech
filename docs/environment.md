@@ -18,7 +18,7 @@ The frontend uses Vite environment variables and expects them to be prefixed wit
 | Variable | Description | Required | Example |
 |---|---|---|---|
 | `REDIS_URL` | Redis broker URL for Celery tasks | yes | `redis://localhost:6379/0` |
-| `DATABASE_URL` | SQLAlchemy connection string for session persistence | yes | `sqlite:///./confidence.db` or `postgresql://user:pass@host:5432/db` |
+| `DATABASE_URL` | SQLAlchemy connection string for session persistence | yes | `sqlite:///./confidence.db` or `postgresql+psycopg://user:pass@host:5432/db` |
 | `ASR_PROVIDER` | Speech-to-Text provider engine | yes | `nvidia` |
 | `NVIDIA_NIM_ASR_URL` | Remote NVIDIA Speech NIM Realtime WebSocket URL | yes | `ws://<cloud-gpu-ip>:9000/v1/realtime?intent=transcription` |
 | `NVIDIA_NIM_MODEL` | Application-level NIM model identifier | yes | `parakeet-1.1b-ctc` |
@@ -61,8 +61,13 @@ ENVIRONMENT=development
 
 ## Notes on Local Defaults
 
-- The repository currently uses SQLite for local development.
-- Production deployments should migrate to PostgreSQL.
+- SQLite is the local default and needs no setup; `docker compose` and every
+  deployment use PostgreSQL, which the psycopg 3 driver in `requirements.txt`
+  supports out of the box.
+- A `postgres://` URL from a managed provider is rewritten onto
+  `postgresql+psycopg://` at startup, so it can be pasted unedited.
+- `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_RECYCLE` and `DB_CONNECT_TIMEOUT`
+  apply to PostgreSQL only and are per process; SQLite ignores them.
 - Redis is required for asynchronous worker orchestration and should be available at `REDIS_URL`.
 
 ## Future Environment Variables

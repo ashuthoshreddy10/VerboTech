@@ -24,6 +24,9 @@
   --accent: #ffffff;
   --accent-secondary: #111111;
   --success: #1dd1a1;
+  /* Streak / attention colour. Distinct from --danger: a lapsing streak is
+     a nudge, not an error. */
+  --warning: #f5a623;
   --danger: #ff6b6b;
   --glow: rgba(255, 255, 255, 0.05);
   
@@ -849,3 +852,7 @@ a:hover {
   50% { opacity: 1; }
   100% { opacity: 0.6; }
 }
+
+/* Used by inline Loader2 icons that are not wrapped in framer-motion. */
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 1s linear infinite; }

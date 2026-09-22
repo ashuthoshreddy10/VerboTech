@@ -1,9 +1,13 @@
+import logging
+import os
+import tempfile
+
+import librosa
 import torch
 import torch.nn as nn
 from transformers import HubertModel
-import librosa
-import tempfile
-import os
+
+logger = logging.getLogger(__name__)
 
 class SimpleHuBERTPredictor(nn.Module):
     def __init__(self):
@@ -37,10 +41,10 @@ _predictor = None
 def get_hubert_predictor():
     global _predictor
     if _predictor is None:
-        print("Loading HuBERT Model into memory...")
+        logger.info("Loading HuBERT Model into memory...")
         _predictor = SimpleHuBERTPredictor()
         _predictor.eval() # Set to evaluation mode
-        print("HuBERT Model loaded successfully.")
+        logger.info("HuBERT Model loaded successfully.")
     return _predictor
 
 def process_audio_buffer(audio_bytes: bytes) -> float:
@@ -69,12 +73,12 @@ def process_audio_buffer(audio_bytes: bytes) -> float:
             
         return float(score.item())
         
-    except Exception as e:
-        print(f"HuBERT Inference Error: {e}")
+    except Exception:
+        logger.exception("HuBERT inference failed")
         return 50.0  # Fallback gracefully
     finally:
         if os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
             except Exception as cleanup_err:
-                print(f"Failed to clean up temp file: {cleanup_err}")
+                logger.warning("Failed to clean up temp file: %s", cleanup_err)

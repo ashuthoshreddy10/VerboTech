@@ -1,0 +1,176 @@
+# VerboTech full stack: PostgreSQL, Redis broker, FastAPI API, Celery worker,
+# and the nginx-served SPA.
+#
+#   cp .env.docker.example .env
+#   docker compose up --build
+#
+# The SPA is then on http://localhost:8080 and proxies /api and /ws to the API,
+# so the browser only ever talks to one origin.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-verbotech}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:-verbotech}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # The database name is passed explicitly: pg_isready otherwise probes a
+      # database named after the OS user, which does not exist here, and the
+      # container reports healthy while the real one is still initialising.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-verbotech} -d ${POSTGRES_DB:-verbotech}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./confidence-backend
+    environment:
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?FIREBASE_PROJECT_ID must be set}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-verbotech}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verbotech}}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:8080}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: json
+      # Voice-activity detection tuning
+      VAD_THRESHOLD_ON: ${VAD_THRESHOLD_ON:-0.45}
+      VAD_THRESHOLD_OFF: ${VAD_THRESHOLD_OFF:-0.25}
+      VAD_MIN_SPEECH_MS: ${VAD_MIN_SPEECH_MS:-200}
+      VAD_MIN_SILENCE_MS: ${VAD_MIN_SILENCE_MS:-400}
+      MIN_EVIDENCE_SPEECH_SEC: ${MIN_EVIDENCE_SPEECH_SEC:-1.5}
+      # External inference providers
+      ASR_PROVIDER: ${ASR_PROVIDER:-nvidia}
+      ASR_FALLBACK_PROVIDER: ${ASR_FALLBACK_PROVIDER:-local}
+      ASR_WARMUP: ${ASR_WARMUP:-true}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+      NVIDIA_NIM_ASR_URL: ${NVIDIA_NIM_ASR_URL:-}
+      NVIDIA_NIM_MODEL: ${NVIDIA_NIM_MODEL:-parakeet-1.1b-ctc}
+      NVIDIA_NIM_CLIENT_SECRET: ${NVIDIA_NIM_CLIENT_SECRET:-}
+      # Push reminders (empty keys simply disable them)
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@verbotech.app}
+      REMINDER_START_HOUR: ${REMINDER_START_HOUR:-18}
+      REMINDER_END_HOUR: ${REMINDER_END_HOUR:-22}
+      LLM_PROVIDER: ${LLM_PROVIDER:-nvidia}
+      NVIDIA_LLM_API_KEY: ${NVIDIA_LLM_API_KEY:-}
+      NVIDIA_LLM_BASE_URL: ${NVIDIA_LLM_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      NVIDIA_LLM_MODEL: ${NVIDIA_LLM_MODEL:-nvidia/nemotron-3-super-120b-a12b}
+    volumes:
+      - api-data:/app/data
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./confidence-backend
+    # Scoring is CPU-bound NumPy/ONNX work, so use process-based concurrency.
+    command:
+      - celery
+      - -A
+      - workers.celery_app.celery_app
+      - worker
+      - --loglevel=info
+      - --concurrency=${CELERY_CONCURRENCY:-2}
+      - --pool=prefork
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-verbotech}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verbotech}}
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: json
+      VAD_THRESHOLD_ON: ${VAD_THRESHOLD_ON:-0.45}
+      VAD_THRESHOLD_OFF: ${VAD_THRESHOLD_OFF:-0.25}
+      MIN_EVIDENCE_SPEECH_SEC: ${MIN_EVIDENCE_SPEECH_SEC:-1.5}
+      ASR_PROVIDER: ${ASR_PROVIDER:-nvidia}
+      ASR_FALLBACK_PROVIDER: ${ASR_FALLBACK_PROVIDER:-local}
+      ASR_WARMUP: ${ASR_WARMUP:-true}
+      WHISPER_MODEL: ${WHISPER_MODEL:-base.en}
+      NVIDIA_NIM_ASR_URL: ${NVIDIA_NIM_ASR_URL:-}
+      NVIDIA_NIM_MODEL: ${NVIDIA_NIM_MODEL:-parakeet-1.1b-ctc}
+      NVIDIA_NIM_CLIENT_SECRET: ${NVIDIA_NIM_CLIENT_SECRET:-}
+    volumes:
+      - api-data:/app/data
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  reminders:
+    build:
+      context: ./confidence-backend
+    # Hourly: each pass catches whichever timezones have just entered their
+    # local evening, which is what lets one job serve every user.
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          python -m jobs.send_reminders || echo "reminder run failed"
+          sleep 3600
+        done
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-verbotech}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verbotech}}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: json
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@verbotech.app}
+      REMINDER_START_HOUR: ${REMINDER_START_HOUR:-18}
+      REMINDER_END_HOUR: ${REMINDER_END_HOUR:-22}
+    volumes:
+      - api-data:/app/data
+    depends_on:
+      api:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./confidence-speaker
+      args:
+        # Empty means "same origin as the page", which is what the nginx proxy
+        # below provides. Set it only when the API lives on another host.
+        VITE_BACKEND_URL: ${VITE_BACKEND_URL:-}
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  postgres-data:
+  # Retained for the model cache and any on-disk artefacts. Session data lives
+  # in Postgres; a SQLite file here would be per-container and unshared.
+  api-data:

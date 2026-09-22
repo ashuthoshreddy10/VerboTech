@@ -97,6 +97,39 @@ Captures user-perceived feedback for AI score validation.
 }
 ```
 
+### `POST /api/follow-up`
+
+The interviewer's next question in conversational mode, written from the
+answer just given. Costs one LLM call, so it is authenticated and rate
+limited at 10/minute.
+
+**Request Body**
+
+```json
+{
+  "questionPrompt": "Tell me about a time you led a project.",
+  "transcript": "I led the migration of our billing service last year...",
+  "mode": "voice",
+  "relevance": 88
+}
+```
+
+`relevance` is the score the session assessment already produced, and is
+optional. Passing it costs a few tokens and stops the interviewer chasing a
+tangent when the answer did not address the question.
+
+**Response**
+
+```json
+{
+  "question": "Which scope did you cut, and what did that cost you?"
+}
+```
+
+A `null` question is a normal outcome rather than an error: the answer had
+nothing to probe, or no usable question could be written. The client ends the
+interview and goes to the report instead of asking something generic.
+
 ## WebSocket Contract
 
 ### `ws://<host>/ws/stream/{session_id}`

@@ -1,271 +1,605 @@
-from workers.celery_app import celery_app
-import torch
-import json
-import os
-import tempfile
+"""Offline multimodal scoring.
+
+Runs on a Celery worker when one is available, and in a FastAPI threadpool
+otherwise. It must therefore avoid importing the web application: all database
+access goes through ``db``.
+"""
+from __future__ import annotations
+
 import asyncio
-import librosa
+import json
+import logging
+import os
+from typing import Any, Dict, List, Optional
+
 import numpy as np
+
+from db import UserBaseline, session_scope
 from ml.asr.factory import get_asr_provider
 from ml.vad.service import get_speech_detector
-from main import SessionLocal, UserBaseline
+from workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
+
+SAMPLE_RATE = 16000
+MIN_ANALYSABLE_SAMPLES = 1600  # 100 ms
+
+# Frame rate the UI uses to render the speech timeline.
+TIMELINE_FPS = 50
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _empty_result(
+    status: str, mode: str, evidence: Dict[str, Any], transcript: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Response shape used whenever no score may legitimately be produced."""
+    return {
+        "valid": False,
+        "status": status,
+        "mode": mode,
+        "speech_present": False,
+        "communication_score": None,
+        "confidence_score": None,
+        "delta_score": 0.0,
+        "modalities": {
+            "speech": "unavailable",
+            "acoustic": "unavailable",
+            "vision": "unavailable",
+            "semantic": "unavailable",
+            "lexical": "unavailable",
+        },
+        "evidence": evidence,
+        "metrics": {},
+        "transcript": transcript,
+    }
+
+
+def _run_async(coro):
+    """Execute a coroutine from sync code without clobbering a running loop.
+
+    Celery workers have no event loop, but the FastAPI fallback path calls this
+    from a worker thread, where ``asyncio.run`` is still safe because that
+    thread has no loop of its own.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+
+    # A loop is already running in this thread: give the coroutine its own.
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+def _transcribe(audio_bytes: bytes) -> Dict[str, Any]:
+    """Transcribe, degrading to a structured error rather than raising.
+
+    ASR is an optional signal: when the provider is down the session is still
+    scored from its acoustic and visual evidence.
+    """
+    try:
+        provider = get_asr_provider()
+        transcript = _run_async(provider.transcribe(audio_bytes, sample_rate=SAMPLE_RATE))
+        if hasattr(transcript, "model_dump"):
+            return transcript.model_dump()
+        if hasattr(transcript, "dict"):
+            return transcript.dict()
+        return dict(transcript) if transcript else {"text": "", "status": "error"}
+    except Exception as err:
+        logger.warning("ASR transcription unavailable: %s", err)
+        return {"text": "", "status": "error", "error": str(err)}
+
+
+def _acoustic_scores(
+    y: np.ndarray,
+    speech_mask: np.ndarray,
+    words: Optional[List[Any]],
+    word_count: int,
+    speech_duration_sec: float,
+) -> Dict[str, Any]:
+    """Prosodic delivery: pitch movement, pace and dynamics.
+
+    Previously this was mean RMS volume on a curve plus a three-tier bonus
+    for pitch variance in Hz. That scored the microphone as much as the
+    speaker - absolute level depends on gain and distance - and measuring
+    pitch in Hz made the same expressive range look larger for a high voice
+    than a low one.
+
+    Returns a ``score`` of ``None`` when the audio cannot be measured, which
+    the caller treats as an unavailable modality rather than a bad result.
+    """
+    from ml.audio.prosody import acoustic_score, analyse_prosody
+
+    try:
+        signals = analyse_prosody(
+            y,
+            SAMPLE_RATE,
+            speech_mask=speech_mask,
+            words=words,
+            word_count=word_count,
+            speech_duration_sec=speech_duration_sec,
+        )
+        return acoustic_score(signals)
+    except Exception:
+        logger.exception("Prosody analysis failed; scoring without the acoustic modality")
+        return {"score": None, "signals": None}
+
+
+def _visual_score(tensors_list: List[Any]) -> Dict[str, Any]:
+    """Facial behaviour signals over the blendshape frame sequence.
+
+    Previously this was the mean standard deviation of truncated landmark
+    coordinates, bucketed into three constants. Those coordinates moved with
+    the head and the camera rather than with the expression, so the statistic
+    was a jitter proxy that could not tell an engaged speaker from a
+    fidgeting one.
+
+    Returns a ``score`` of ``None`` when nothing measurable arrived, which the
+    caller treats as an unavailable modality rather than as a bad result.
+    """
+    from ml.vision.blendshapes import analyse_frames, visual_score
+
+    try:
+        return visual_score(analyse_frames(tensors_list))
+    except Exception:
+        logger.exception("Facial analysis failed; scoring without the vision modality")
+        return {"score": None, "signals": None}
+
+
+def _lexical_score(
+    transcript: str, question_prompt: str, speech_duration_sec: float
+) -> Dict[str, Any]:
+    """What the words show: fillers, hedging, concrete detail, structure.
+
+    Free, because the transcript is already produced for relevance judging.
+
+    Returns a ``score`` of ``None`` when there is too little text to measure,
+    which the caller treats as an unavailable modality.
+    """
+    from ml.text.lexical import analyse_lexical, lexical_score
+
+    try:
+        return lexical_score(
+            analyse_lexical(
+                transcript,
+                question_prompt=question_prompt,
+                speech_duration_sec=speech_duration_sec,
+            )
+        )
+    except Exception:
+        logger.exception("Lexical analysis failed; scoring without the modality")
+        return {"score": None, "signals": None}
+
+
+def _assess_answer(
+    question_prompt: str, transcript: str, mode: str, delivery: Dict[str, Any]
+):
+    """Relevance score and coaching critique from a single LLM call.
+
+    One request rather than two: the relevance judge and the critique take the
+    same inputs and differ only in what they return, so asking separately
+    doubled the per-session cost for nothing.
+
+    Returns ``None`` when no judgement can be made. None is not zero - the
+    caller drops the modality and renormalises, so an unreachable LLM never
+    costs the user marks for something we failed to measure.
+    """
+    if not question_prompt or not transcript:
+        return None
+
+    try:
+        from ml.llm.assessment import ASSESSMENT_TIMEOUT_SEC, assess_answer
+
+        return _run_async(
+            asyncio.wait_for(
+                assess_answer(question_prompt, transcript, mode=mode, delivery=delivery),
+                timeout=ASSESSMENT_TIMEOUT_SEC,
+            )
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Answer assessment timed out; scoring without it")
+        return None
+    except Exception:
+        logger.exception("Answer assessment unavailable; scoring without it")
+        return None
+
+
+def _update_baseline(user_id: str, score: float, is_onboarding: bool) -> float:
+    """Store or compare against the user's personal baseline score."""
+    target_user = user_id if user_id and user_id != "anonymous" else "guest"
+    try:
+        with session_scope() as db:
+            baseline = (
+                db.query(UserBaseline).filter(UserBaseline.user_id == target_user).first()
+            )
+            if is_onboarding or baseline is None:
+                if baseline is None:
+                    baseline = UserBaseline(user_id=target_user)
+                    db.add(baseline)
+                baseline.baseline_score = score
+                return 0.0
+            return score - (baseline.baseline_score or 70.0)
+    except Exception:
+        logger.exception("Baseline lookup failed for user %s", target_user)
+        return 0.0
+
 
 @celery_app.task(name="process_multimodal_session")
-def process_multimodal_session(audio_hex: str, tensors_json: str, user_id: str = "anonymous", is_onboarding: bool = False):
-    """
-    Background worker task executing VAD speech validity gating, ASR, 
-    and evidence-based modality-renormalized Communication Scoring.
-    """
-    print(f"[Worker] Starting Multimodal Session Analysis Task")
-    # 1. Deserialize payloads
+def process_multimodal_session(
+    audio_hex: str,
+    tensors_json: str,
+    user_id: str = "anonymous",
+    is_onboarding: bool = False,
+    mode: str = "video",
+    question_prompt: str = "",
+) -> Dict[str, Any]:
+    """Gate on speech evidence, then score the session across all modalities."""
+    logger.info("Scoring session (mode=%s, user=%s)", mode, user_id)
+
     try:
-        audio_bytes = bytes.fromhex(audio_hex)
-    except Exception as e:
-        print(f"[Worker] Hex decode error: {e}")
+        audio_bytes = bytes.fromhex(audio_hex) if audio_hex else b""
+    except ValueError:
+        logger.error("Malformed audio hex payload; treating session as empty")
         audio_bytes = b""
 
     try:
-        tensors_list = json.loads(tensors_json)
-    except Exception:
+        tensors_list = json.loads(tensors_json) if tensors_json else []
+        if not isinstance(tensors_list, list):
+            tensors_list = []
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("Malformed vision tensor payload; ignoring visual modality")
         tensors_list = []
-        
+
     try:
-        sr = 16000
-        y = np.frombuffer(audio_bytes, dtype=np.float32)
-        
-        if len(y) < 1600: # Less than 100ms of audio
-            print(f"[Worker] Tiny signal: {len(y)} samples. Insufficient audio.")
-            return {
-                "valid": False,
-                "status": "insufficient_audio",
-                "speech_present": False,
-                "communication_score": None,
-                "confidence_score": None,
-                "delta_score": 0.0,
-                "modalities": {
-                    "speech": "unavailable",
-                    "acoustic": "unavailable",
-                    "vision": "unavailable",
-                    "semantic": "unavailable"
-                },
-                "evidence": {
+        usable = len(audio_bytes) - (len(audio_bytes) % 4)
+        y = np.frombuffer(audio_bytes[:usable], dtype="<f4").astype(np.float32)
+        np.nan_to_num(y, copy=False, nan=0.0, posinf=1.0, neginf=-1.0)
+
+        if y.size < MIN_ANALYSABLE_SAMPLES:
+            logger.info("Insufficient audio: %d samples", y.size)
+            return _empty_result(
+                "insufficient_audio",
+                mode,
+                {
                     "speech_duration_sec": 0.0,
                     "speech_frames": 0,
                     "visual_frames": len(tensors_list),
                     "transcript_words": 0,
-                    "metrics_reliable": False
+                    "metrics_reliable": False,
                 },
-                "metrics": {},
-                "transcript": {"text": "", "status": "insufficient_audio"}
-            }
+                {"text": "", "status": "insufficient_audio"},
+            )
 
-        # 2. Run VAD Speech Presence Gate
-        speech_detector = get_speech_detector()
-        vad_res = speech_detector.detect_session_speech(y)
-
+        # 1. Speech presence gate -------------------------------------------------
+        detector = get_speech_detector()
+        vad_res = detector.detect_session_speech(y)
         speech_present = vad_res["speech_present"]
         speech_duration_sec = vad_res["speech_duration_sec"]
         speech_mask = vad_res["valid_speech_mask"]
 
-        # 3. Execute NVIDIA NIM ASR Transcription
-        transcript_data = {}
-        full_text = ""
-        word_count = 0
-        try:
-            asr_provider = get_asr_provider()
-            loop = asyncio.new_event_loop()
-            try:
-                norm_transcript = loop.run_until_complete(
-                    asr_provider.transcribe(audio_bytes, sample_rate=sr)
-                )
-                transcript_data = norm_transcript.model_dump() if hasattr(norm_transcript, 'model_dump') else norm_transcript.dict()
-                full_text = transcript_data.get("text", "")
-                word_count = len(full_text.strip().split()) if full_text and full_text.strip() else 0
-            finally:
-                loop.close()
-        except Exception as asr_err:
-            print(f"[Worker] ASR Transcription Warning: {asr_err}")
-            transcript_data = {"text": "", "status": "error", "error": str(asr_err)}
+        # 2. Transcription --------------------------------------------------------
+        transcript_data = _transcribe(audio_bytes)
+        full_text = (transcript_data.get("text") or "").strip()
+        word_count = len(full_text.split()) if full_text else 0
+        asr_status = transcript_data.get("status", "unknown")
 
-        # 4. Check Evidence Sufficiency
-        min_speech_sec = float(os.getenv("MIN_EVIDENCE_SPEECH_SEC", "2.0"))
-        min_words = int(os.getenv("MIN_EVIDENCE_WORDS", "3"))
+        # 3. Evidence sufficiency -------------------------------------------------
+        min_speech_sec = _env_float("MIN_EVIDENCE_SPEECH_SEC", 1.5)
+        min_words = _env_int("MIN_EVIDENCE_WORDS", 3)
 
-        # Speech is reliable if VAD detected sufficient speech OR ASR produced transcript evidence
-        metrics_reliable = speech_present and (speech_duration_sec >= min_speech_sec or word_count >= min_words)
+        has_speech_evidence = speech_present and speech_duration_sec >= min_speech_sec
+        has_transcript_evidence = asr_status == "success" and word_count >= min_words
 
-        vision_available = len(tensors_list) > 2
+        # A transcript alone never validates a session: ASR models hallucinate on
+        # silence, so some measured speech duration is always required.
+        metrics_reliable = has_speech_evidence or (
+            has_transcript_evidence and speech_duration_sec >= 0.5
+        )
+
+        vision_available = mode != "voice" and len(tensors_list) > 2
 
         modalities = {
             "speech": "available" if speech_present else "unavailable",
             "acoustic": "available" if metrics_reliable else "unavailable",
             "vision": "available" if vision_available else "unavailable",
-            "semantic": "available" if word_count > 0 else "unavailable"
+            "semantic": "available" if word_count > 0 else "unavailable",
+            # Set below, once there is a transcript to measure.
+            "lexical": "unavailable",
         }
-
         evidence = {
             "speech_duration_sec": speech_duration_sec,
-            "speech_frames": int(speech_duration_sec * 50),
-            "visual_frames": len(tensors_list),
+            "speech_frames": int(speech_duration_sec * TIMELINE_FPS),
+            "visual_frames": len(tensors_list) if vision_available else 0,
             "transcript_words": word_count,
-            "metrics_reliable": metrics_reliable
+            "question_asked": bool(question_prompt),
+            "peak_speech_probability": vad_res.get("peak_probability", 0.0),
+            "metrics_reliable": metrics_reliable,
         }
 
-        # HARD VALIDITY BOUNDARY: Return null score when speech evidence is missing/insufficient
         if not metrics_reliable:
-            print(f"[Worker] Session lacks sufficient speech evidence. Score set to null.")
-            return {
-                "valid": False,
-                "status": "insufficient_speech",
-                "speech_present": False,
-                "communication_score": None,
-                "confidence_score": None,
-                "delta_score": 0.0,
-                "modalities": modalities,
-                "evidence": evidence,
-                "metrics": {},
-                "transcript": transcript_data
-            }
+            logger.info(
+                "No sufficient speech evidence (%.2fs, %d words); score withheld",
+                speech_duration_sec,
+                word_count,
+            )
+            result = _empty_result("insufficient_speech", mode, evidence, transcript_data)
+            result["modalities"] = modalities
+            return result
 
-        # 5. Extract Feature Scores Strictly Over Valid Speech Frames
-        y_speech = y[speech_mask] if np.sum(speech_mask) > 3200 else y
+        # 4. Per-modality scores --------------------------------------------------
+        # The whole signal plus the mask, rather than the speech spliced
+        # together: concatenating first would join moments seconds apart and
+        # invent a pitch jump at every seam.
+        usable_mask = (
+            speech_mask
+            if int(np.count_nonzero(speech_mask)) > 3200
+            else np.ones_like(speech_mask, dtype=bool)
+        )
 
-        # A. Acoustic Delivery Score
-        rms = librosa.feature.rms(y=y_speech)[0]
-        avg_volume = np.mean(rms)
+        acoustic = _acoustic_scores(
+            y,
+            usable_mask,
+            transcript_data.get("words"),
+            word_count,
+            speech_duration_sec,
+        )
+        s_acoustic = acoustic["score"]
+        if s_acoustic is None:
+            # Too quiet, too short, or pitch tracking failed. The weight is
+            # redistributed rather than scored low, because an unmeasurable
+            # recording is not a badly delivered one.
+            modalities["acoustic"] = "unavailable"
+            s_acoustic = 0.0
 
-        pitches, magnitudes = librosa.piptrack(y=y_speech, sr=sr)
-        pitch_indices = magnitudes.argmax(axis=0)
-        valid_pitches = pitches[pitch_indices, range(pitches.shape[1])]
-        valid_pitches = valid_pitches[valid_pitches > 0]
-        pitch_var = np.std(valid_pitches) if len(valid_pitches) > 1 else 0.0
+        s_fluency = float(
+            np.clip(
+                100.0
+                - (vad_res["pause_count"] * 4.0)
+                - max(0.0, (1.0 - vad_res["speech_ratio"]) * 35.0),
+                20.0,
+                100.0,
+            )
+        )
 
-        base_energy_score = float(np.clip((avg_volume / 0.04) * 75.0, 35.0, 90.0))
-        pitch_bonus = 15.0 if pitch_var > 30.0 else (5.0 if pitch_var > 10.0 else 0.0)
-        s_acoustic = float(np.clip(base_energy_score + pitch_bonus, 0.0, 100.0))
+        visual = _visual_score(tensors_list) if vision_available else {"score": None, "signals": None}
+        s_visual = visual["score"]
+        if s_visual is None:
+            # Frames arrived but nothing measurable came out of them - too
+            # short, or a client still sending the old landmark format. The
+            # weight is redistributed rather than scored as a neutral 70,
+            # which used to quietly invent a result for an unmeasured face.
+            modalities["vision"] = "unavailable"
+            s_visual = 0.0
 
-        # B. Speech Fluency Score
-        base_fluency = 100.0 - (vad_res["pause_count"] * 4.0) - max(0.0, (1.0 - vad_res["speech_ratio"]) * 35.0)
-        s_fluency = float(np.clip(base_fluency, 20.0, 100.0))
+        # Elaboration only - this measures whether enough was said, nothing
+        # about what was said. Capped well below full marks precisely because
+        # talking at length is not by itself a good answer.
+        s_semantic = float(np.clip(40.0 + (word_count * 2.0), 40.0, 80.0))
 
-        # C. Visual Engagement Score
-        s_visual = 70.0
-        v_std = 0.0
-        if vision_available:
-            try:
-                v_arr = np.array(tensors_list) # (Seq, 52)
-                v_std = float(np.std(v_arr, axis=0).mean())
-                # Moderate landmark movement indicates active posture + expressions
-                if 0.01 <= v_std <= 0.08:
-                    s_visual = 85.0
-                elif v_std < 0.01: # Frozen/rigid
-                    s_visual = 65.0
-                else: # Excessive jitter
-                    s_visual = 60.0
-            except Exception:
-                s_visual = 70.0
-
-        # D. Semantic Quality Score
-        s_semantic = float(np.clip(50.0 + (word_count * 2.5), 50.0, 95.0))
-
-        # 6. Modality Weight Renormalization
-        w_ac = float(os.getenv("WEIGHT_ACOUSTIC", "35"))
-        w_vis = float(os.getenv("WEIGHT_VISUAL", "25"))
-        w_flu = float(os.getenv("WEIGHT_FLUENCY", "20"))
-        w_sem = float(os.getenv("WEIGHT_SEMANTIC", "20"))
-
-        avail_weights = {}
-        avail_scores = {}
-
-        if modalities["acoustic"] == "available":
-            avail_weights["acoustic"] = w_ac
-            avail_scores["acoustic"] = s_acoustic
-
-        if modalities["speech"] == "available":
-            avail_weights["fluency"] = w_flu
-            avail_scores["fluency"] = s_fluency
-
-        if modalities["semantic"] == "available":
-            avail_weights["semantic"] = w_sem
-            avail_scores["semantic"] = s_semantic
-
-        if modalities["vision"] == "available":
-            avail_weights["vision"] = w_vis
-            avail_scores["vision"] = s_visual
-
-        total_avail_weight = sum(avail_weights.values())
-        if total_avail_weight <= 0:
-            final_comm_score = 70.0
+        lexical = _lexical_score(full_text, question_prompt, speech_duration_sec)
+        s_lexical = lexical["score"]
+        if s_lexical is None:
+            s_lexical = 0.0
         else:
-            final_comm_score = sum((w / total_avail_weight) * avail_scores[k] for k, w in avail_weights.items())
+            modalities["lexical"] = "available"
 
-        final_comm_score = float(np.clip(final_comm_score, 0.0, 100.0))
+        # Does the answer actually address the question, and what should the
+        # user do about it? Both come back from one request.
+        assessment = _assess_answer(
+            question_prompt,
+            full_text,
+            mode,
+            {"word_count": word_count, "pause_count": vad_res["pause_count"]},
+        )
+        relevance_score = assessment.relevance if assessment else None
+        critique = assessment.critique if assessment else None
+        if relevance_score is not None:
+            modalities["relevance"] = "available"
+        else:
+            modalities["relevance"] = "unavailable"
+            if question_prompt and word_count:
+                logger.info(
+                    "Scoring without a relevance signal - the result reflects "
+                    "delivery only, not whether the question was answered."
+                )
 
-        # 7. Personalization & Delta Baseline Engine
-        delta_score = 0.0
-        db = SessionLocal()
-        try:
-            target_user = user_id if user_id and user_id != "anonymous" else "guest"
-            baseline = db.query(UserBaseline).filter(UserBaseline.user_id == target_user).first()
-            if is_onboarding or not baseline:
-                if not baseline:
-                    baseline = UserBaseline(user_id=target_user)
-                baseline.baseline_score = final_comm_score
-                db.add(baseline)
-                db.commit()
-            else:
-                delta_score = final_comm_score - (baseline.baseline_score or 70.0)
-        finally:
-            db.close()
+        # 5. Renormalise weights over the modalities that are actually present ----
+        weights = {
+            "acoustic": (_env_float("WEIGHT_ACOUSTIC", 35), s_acoustic, modalities["acoustic"]),
+            "fluency": (_env_float("WEIGHT_FLUENCY", 20), s_fluency, modalities["speech"]),
+            "semantic": (_env_float("WEIGHT_SEMANTIC", 12), s_semantic, modalities["semantic"]),
+            # Weighted heavily: an answer to a different question is not a good
+            # answer, however well delivered.
+            "relevance": (
+                _env_float("WEIGHT_RELEVANCE", 30),
+                relevance_score if relevance_score is not None else 0.0,
+                modalities["relevance"],
+            ),
+            "vision": (_env_float("WEIGHT_VISUAL", 25), s_visual, modalities["vision"]),
+            # How it was said, as distinct from whether it answered the
+            # question. Free to compute, so it carries real weight.
+            "lexical": (
+                _env_float("WEIGHT_LEXICAL", 15),
+                s_lexical,
+                modalities["lexical"],
+            ),
+        }
+        available = {
+            name: (weight, score)
+            for name, (weight, score, status) in weights.items()
+            if status == "available" and weight > 0
+        }
 
-        print(f"[Worker] Analysis Complete - Communication Score: {final_comm_score:.1f} (Delta: {delta_score:.1f})")
+        total_weight = sum(weight for weight, _ in available.values())
+        if total_weight <= 0:
+            final_score = 70.0
+        else:
+            final_score = sum(
+                (weight / total_weight) * score for weight, score in available.values()
+            )
+        final_score = float(np.clip(final_score, 0.0, 100.0))
 
-        metrics_obj = {
+        # Map the raw score onto the scale users actually perceive. This is an
+        # identity until there is enough feedback to fit anything, so it
+        # changes nothing today - see ml/calibration.py.
+        from ml.calibration import calibrate
+
+        final_score = calibrate(final_score)
+
+        # Relevance gates the rest rather than just averaging with it. A
+        # weighted mean lets excellent delivery carry an answer to a completely
+        # different question into the 60s, which is not a useful verdict - the
+        # honest answer to "how well did you answer this?" is "you didn't".
+        score_cap_reason = None
+        if relevance_score is not None:
+            if relevance_score < _env_float("RELEVANCE_POOR_BELOW", 40):
+                cap = _env_float("RELEVANCE_POOR_CAP", 55)
+                if final_score > cap:
+                    score_cap_reason = "off_topic"
+                    final_score = cap
+            elif relevance_score < _env_float("RELEVANCE_WEAK_BELOW", 70):
+                cap = _env_float("RELEVANCE_WEAK_CAP", 75)
+                if final_score > cap:
+                    score_cap_reason = "partially_off_topic"
+                    final_score = cap
+
+        if score_cap_reason:
+            logger.info(
+                "Score capped at %.1f (%s): relevance %.0f/100",
+                final_score,
+                score_cap_reason,
+                relevance_score,
+            )
+
+        # 6. Personal baseline ----------------------------------------------------
+        delta_score = _update_baseline(user_id, final_score, is_onboarding)
+
+        metrics_payload = {
             "speech": {
                 "speech_ratio": vad_res["speech_ratio"],
                 "speech_duration_sec": vad_res["speech_duration_sec"],
                 "silence_duration_sec": vad_res["silence_duration_sec"],
                 "pause_count": vad_res["pause_count"],
-                "avg_pause_sec": vad_res["avg_pause_sec"]
+                "avg_pause_sec": vad_res["avg_pause_sec"],
             },
             "acoustic": {
-                "vocal_energy_rms": round(float(avg_volume), 4),
-                "pitch_variance_hz": round(float(pitch_var), 1),
-                "delivery_score": round(s_acoustic, 1)
+                "delivery_score": (
+                    round(s_acoustic, 1)
+                    if modalities["acoustic"] == "available"
+                    else None
+                ),
+                "components": acoustic.get("components"),
+                # Pitch in semitones relative to this speaker's own
+                # median, plus pace and monotone stretches.
+                "signals": acoustic.get("signals"),
             },
             "visual": {
-                "visual_stability": round(v_std, 4),
-                "engagement_score": round(s_visual, 1) if vision_available else None
+                "engagement_score": (
+                    round(s_visual, 1) if modalities["vision"] == "available" else None
+                ),
+                "components": visual.get("components"),
+                # Named behavioural signals - gaze proportion, brow rate,
+                # blink rate, smile co-activation - rather than a single
+                # opaque stability number.
+                "signals": visual.get("signals"),
             },
             "semantic": {
                 "word_count": word_count,
-                "semantic_score": round(s_semantic, 1)
-            }
+                "semantic_score": round(s_semantic, 1),
+            },
+            "lexical": {
+                "lexical_score": (
+                    round(s_lexical, 1)
+                    if modalities["lexical"] == "available"
+                    else None
+                ),
+                "adjustments": lexical.get("adjustments"),
+                "signals": lexical.get("signals"),
+            },
+            "relevance": {
+                "relevance_score": (
+                    round(relevance_score, 1) if relevance_score is not None else None
+                ),
+                "judged": relevance_score is not None,
+                "capped_score": score_cap_reason is not None,
+            },
         }
+
+        from ml.profile import build_profile
+
+        profile = build_profile(
+            metrics_payload,
+            modalities,
+            session_id=user_id,
+            score_capped_by=score_cap_reason,
+        )
+
+        logger.info(
+            "Session scored: %.1f (delta %.1f, speech %.1fs, %d words)",
+            final_score,
+            delta_score,
+            speech_duration_sec,
+            word_count,
+        )
 
         return {
             "valid": True,
             "status": "valid",
+            "mode": mode,
             "speech_present": True,
-            "communication_score": round(final_comm_score, 1),
-            "confidence_score": round(final_comm_score, 1), # legacy alias for UI compatibility
+            "communication_score": round(final_score, 1),
+            "confidence_score": round(final_score, 1),  # legacy alias for the UI
             "delta_score": round(delta_score, 1),
             "modalities": modalities,
+            "score_capped_by": score_cap_reason,
+            # Produced by the same call as the relevance score; the Feedback
+            # screen uses this instead of paying for a second request.
+            "critique": critique,
             "evidence": evidence,
-            "metrics": metrics_obj,
-            "transcript": transcript_data
+            "metrics": metrics_payload,
+            "transcript": transcript_data,
+            # Versioned, consumer-facing summary of the above.
+            "expression_profile": profile,
         }
 
-    except Exception as e:
-        print(f"[Worker] Analysis Task Error: {e}")
-        import traceback
-        traceback.print_exc()
+    except Exception as err:
+        logger.exception("Multimodal scoring failed")
         return {
             "valid": False,
             "status": "error",
+            "mode": mode,
             "speech_present": False,
             "communication_score": None,
             "confidence_score": None,
             "delta_score": 0.0,
-            "message": str(e)
+            "message": str(err),
         }
+
+
+@celery_app.task(name="send_streak_reminders")
+def send_streak_reminders() -> Dict[str, Any]:
+    """Celery entry point for the reminder job.
+
+    Same work as ``python -m jobs.send_reminders``; register it in Celery
+    Beat's ``beat_schedule`` on an hourly crontab if you would rather not run
+    a separate cron entry.
+    """
+    from notifications import run_streak_reminders
+
+    return run_streak_reminders().as_dict()
