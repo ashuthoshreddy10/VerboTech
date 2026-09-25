@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion as Motion } from "framer-motion";
+import { motion as Motion, AnimatePresence } from "framer-motion";
 import {
   Activity,
   AlertTriangle,
@@ -352,24 +352,46 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
 
   const socketLabel = SOCKET_LABELS[socketState] || SOCKET_LABELS.disconnected;
 
+  // `micHasSignal` is a raw per-chunk RMS threshold with no hysteresis, so
+  // ambient noise hovering near the floor (room hum, mic self-noise) flips it
+  // on and off on nearly every audio frame - tens of times a second. Rendering
+  // the warning banner straight off that flipped the whole layout below it in
+  // and out of flow at the same rate, which read as the page "shaking"
+  // whenever the user was quiet. The banner should only appear once silence
+  // is actually sustained, and disappear once real signal returns.
+  //
+  // The timestamp lives in a ref rather than state, so tracking it costs no
+  // render; a separate poll (setState only inside its callback, never
+  // synchronously in an effect body) turns "how long has it been silent"
+  // into the debounced boolean the banner actually reads.
+  const silenceStartRef = useRef(null);
+  const [noSignalWarning, setNoSignalWarning] = useState(false);
+
+  useEffect(() => {
+    const silentNow =
+      isRecording && stats.chunksSent > 20 && !micHasSignal && !liveVad.speech_present;
+    if (!silentNow) silenceStartRef.current = null;
+    else if (silenceStartRef.current === null) silenceStartRef.current = Date.now();
+  }, [isRecording, stats.chunksSent, micHasSignal, liveVad.speech_present]);
+
+  useEffect(() => {
+    const poll = setInterval(() => {
+      const since = silenceStartRef.current;
+      setNoSignalWarning(since !== null && Date.now() - since >= 1500);
+    }, 250);
+    return () => clearInterval(poll);
+  }, []);
+
   const captureWarning = useMemo(() => {
     if (errorMessage) return errorMessage;
     if (pipelineState === PIPELINE_STATES.REQUESTING_PERMISSION)
       return "Waiting for microphone permission…";
     if (socketState === "failed")
       return "The analysis server is unreachable. Your answer is not being scored.";
-    if (isRecording && stats.chunksSent > 20 && !micHasSignal && !liveVad.speech_present)
+    if (noSignalWarning)
       return "No sound is reaching the microphone. Check that the right input device is selected and unmuted.";
     return null;
-  }, [
-    errorMessage,
-    pipelineState,
-    socketState,
-    isRecording,
-    stats.chunksSent,
-    micHasSignal,
-    liveVad.speech_present,
-  ]);
+  }, [errorMessage, pipelineState, socketState, noSignalWarning]);
 
   if (!hasStarted) {
     return (
@@ -579,25 +601,32 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
             </p>
           </div>
 
-          {captureWarning && (
-            <div
-              style={{
-                display: "flex",
-                gap: "10px",
-                alignItems: "flex-start",
-                background: "rgba(234, 179, 8, 0.12)",
-                border: "1px solid rgba(234, 179, 8, 0.45)",
-                color: "var(--text-primary)",
-                borderRadius: "10px",
-                padding: "12px 14px",
-                margin: "12px 0",
-                fontSize: "0.88rem",
-              }}
-            >
-              <AlertTriangle size={18} color="#eab308" style={{ flexShrink: 0 }} />
-              <span>{captureWarning}</span>
-            </div>
-          )}
+          <AnimatePresence>
+            {captureWarning && (
+              <Motion.div
+                key="capture-warning"
+                initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
+                animate={{ opacity: 1, height: "auto", marginTop: 12, marginBottom: 12 }}
+                exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }}
+                transition={{ duration: 0.25, ease: "easeOut" }}
+                style={{
+                  display: "flex",
+                  gap: "10px",
+                  alignItems: "flex-start",
+                  background: "rgba(234, 179, 8, 0.12)",
+                  border: "1px solid rgba(234, 179, 8, 0.45)",
+                  color: "var(--text-primary)",
+                  borderRadius: "10px",
+                  padding: "12px 14px",
+                  fontSize: "0.88rem",
+                  overflow: "hidden",
+                }}
+              >
+                <AlertTriangle size={18} color="#eab308" style={{ flexShrink: 0 }} />
+                <span>{captureWarning}</span>
+              </Motion.div>
+            )}
+          </AnimatePresence>
 
           {isVoiceMode ? (
             <div

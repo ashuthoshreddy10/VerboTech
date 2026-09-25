@@ -86,8 +86,15 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
         landmarkerRef.current =
           await FaceLandmarker.createFromOptions(resolver, {
             baseOptions: {
+              // The `mediapipe-assets` bucket (previously used here) hosts a
+              // landmarks-only bundle with no blendshape classification head -
+              // 1.4 MB, versus 3.76 MB for this one. Asking it for blendshapes
+              // failed graph initialisation outright ("$BLENDSHAPES Tag and
+              // blendshapes model must be both set... blendshapes model is
+              // set: false"), so face analysis never started at all. This is
+              // MediaPipe's own published bundle, which includes the head.
               modelAssetPath:
-                "https://storage.googleapis.com/mediapipe-assets/face_landmarker.task",
+                "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
             },
             runningMode: "VIDEO",
             numFaces: 1,
