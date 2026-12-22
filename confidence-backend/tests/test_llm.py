@@ -21,12 +21,15 @@ class TestNvidiaLLM(unittest.TestCase):
 
     def test_factory_and_environment_config(self):
         """Test that get_llm_provider loads dynamic environment variables"""
-        os.environ["LLM_PROVIDER"] = "nvidia"
-        os.environ["NVIDIA_LLM_MODEL"] = "nvidia/nemotron-3-super-120b-a12b"
-        os.environ["NVIDIA_LLM_BASE_URL"] = "https://integrate.api.nvidia.com/v1"
-        os.environ["NVIDIA_LLM_API_KEY"] = "mock-key-for-unit-testing"
-
-        provider = get_llm_provider()
+        env = {
+            "LLM_PROVIDER": "nvidia",
+            "NVIDIA_LLM_MODEL": "nvidia/nemotron-3-super-120b-a12b",
+            "NVIDIA_LLM_BASE_URL": "https://integrate.api.nvidia.com/v1",
+            "NVIDIA_LLM_API_KEY": "mock-key-for-unit-testing",
+        }
+        # Scoped: left in place, the fake key made later tests call the real API.
+        with patch.dict(os.environ, env):
+            provider = get_llm_provider()
         self.assertIsInstance(provider, NvidiaLLMProvider)
         self.assertEqual(provider.model, "nvidia/nemotron-3-super-120b-a12b")
         self.assertEqual(provider.base_url, "https://integrate.api.nvidia.com/v1")

@@ -7,6 +7,20 @@
 # The SPA is then on http://localhost:8080 and proxies /api and /ws to the API,
 # so the browser only ever talks to one origin.
 
+# Shared by the API and the worker. Scoring runs on the worker, so an LLM key
+# given only to the API leaves every answer unchecked for relevance.
+x-llm: &llm
+  LLM_PROVIDER: ${LLM_PROVIDER:-nvidia}
+  NVIDIA_LLM_API_KEY: ${NVIDIA_LLM_API_KEY:-}
+  NVIDIA_LLM_BASE_URL: ${NVIDIA_LLM_BASE_URL:-https://integrate.api.nvidia.com/v1}
+  NVIDIA_LLM_MODEL: ${NVIDIA_LLM_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
+  NVIDIA_LLM_FALLBACK_MODELS: ${NVIDIA_LLM_FALLBACK_MODELS:-nvidia/nemotron-3.5-lightning-30b-a3b}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -43,6 +57,8 @@ services:
     build:
       context: ./confidence-backend
     environment:
+      <<: *llm
+      REQUIRE_CONSENT: ${REQUIRE_CONSENT:-true}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?FIREBASE_PROJECT_ID must be set}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-verbotech}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verbotech}}
       REDIS_URL: redis://redis:6379/0
@@ -69,10 +85,6 @@ services:
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@verbotech.app}
       REMINDER_START_HOUR: ${REMINDER_START_HOUR:-18}
       REMINDER_END_HOUR: ${REMINDER_END_HOUR:-22}
-      LLM_PROVIDER: ${LLM_PROVIDER:-nvidia}
-      NVIDIA_LLM_API_KEY: ${NVIDIA_LLM_API_KEY:-}
-      NVIDIA_LLM_BASE_URL: ${NVIDIA_LLM_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      NVIDIA_LLM_MODEL: ${NVIDIA_LLM_MODEL:-nvidia/nemotron-3-super-120b-a12b}
     volumes:
       - api-data:/app/data
     depends_on:
@@ -97,6 +109,7 @@ services:
       - --concurrency=${CELERY_CONCURRENCY:-2}
       - --pool=prefork
     environment:
+      <<: *llm
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-verbotech}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verbotech}}
       REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -131,12 +144,14 @@ services:
       - |
         while true; do
           python -m jobs.send_reminders || echo "reminder run failed"
+          python -m jobs.purge_expired || echo "retention run failed"
           sleep 3600
         done
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-verbotech}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verbotech}}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: json
+      TRANSCRIPT_RETENTION_DAYS: ${TRANSCRIPT_RETENTION_DAYS:-365}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@verbotech.app}

@@ -134,7 +134,7 @@ class TestPushDelivery(unittest.TestCase):
         self.assertNotIn(b"Test", sent["body"], "payload must not be sent in clear text")
 
     def test_evening_run_sends_to_a_user_whose_streak_is_at_risk(self):
-        yesterday = dt.date.today() - dt.timedelta(days=1)
+        yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
         with session_scope() as db:
             db.add(
                 UserStreak(
@@ -154,7 +154,7 @@ class TestPushDelivery(unittest.TestCase):
 
     def test_second_run_the_same_day_sends_nothing(self):
         """Nobody is nudged twice in one local day."""
-        yesterday = dt.date.today() - dt.timedelta(days=1)
+        yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
         with session_scope() as db:
             db.add(
                 UserStreak(
@@ -182,7 +182,7 @@ class TestPushDelivery(unittest.TestCase):
                     user_id="push-user",
                     current_streak=4,
                     longest_streak=4,
-                    last_practice_date=dt.date.today(),
+                    last_practice_date=dt.datetime.now(dt.timezone.utc).date(),
                     total_sessions=4,
                 )
             )
@@ -195,7 +195,7 @@ class TestPushDelivery(unittest.TestCase):
         self.assertEqual(_PushHandler.received, [])
 
     def test_nothing_is_sent_at_3am(self):
-        yesterday = dt.date.today() - dt.timedelta(days=1)
+        yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
         with session_scope() as db:
             db.add(
                 UserStreak(
@@ -237,7 +237,7 @@ class TestPushDelivery(unittest.TestCase):
         try:
             dead_endpoint = f"http://127.0.0.1:{gone_server.server_address[1]}/dead"
             p256dh, auth = make_browser_subscription_keys()
-            yesterday = dt.date.today() - dt.timedelta(days=1)
+            yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
             with session_scope() as db:
                 db.query(PushSubscription).delete()
                 db.add(

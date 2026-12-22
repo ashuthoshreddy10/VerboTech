@@ -12,3 +12,4 @@ scratch/
 # Docker / local compose overrides
 .env.docker
 docker-compose.override.yml
+*.log

@@ -55,3 +55,7 @@ scikit-learn==1.8.0
 joblib==1.5.3
 
 requests==2.32.5
+
+# --- Resume parsing & error tracking -----------------------------------------
+pypdf==7.4.2
+sentry-sdk==3.1.0

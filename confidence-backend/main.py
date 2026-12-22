@@ -87,6 +87,9 @@ from streaks import (  # noqa: E402
     streak_is_live,
 )
 
+from reports import store_session  # noqa: E402
+from routes import account, cohorts, practice  # noqa: E402
+
 configure_logging()
 logger = logging.getLogger("verbotech.api")
 
@@ -120,6 +123,8 @@ WS_CLOSE_POLICY_VIOLATION = 1008
 WS_CLOSE_UNAUTHORIZED = 4401
 WS_CLOSE_RATE_LIMITED = 4429
 
+WS_CLOSE_CONSENT_REQUIRED = 4403
+
 WS_AUTH_TIMEOUT_SEC = float(os.getenv("WS_AUTH_TIMEOUT_SEC", "10"))
 
 
@@ -137,6 +142,38 @@ def _allowed_origins() -> List[str]:
 
 
 # ------------------------------------------------------------------------- lifespan
+
+
+# "unchecked" | "ok" | "unavailable", reported by /health.
+_llm_state = "unchecked"
+
+
+async def _check_llm() -> None:
+    """Prove once, at startup, that answers can actually be judged.
+
+    Scoring survives without the LLM, which is exactly why its absence needs
+    announcing: the only other symptom is that off-topic answers score well.
+    """
+    global _llm_state
+    if os.getenv("LLM_STARTUP_CHECK", "true").lower() != "true":
+        return
+    try:
+        from ml.llm.factory import get_llm_provider
+
+        reply = await get_llm_provider().chat(
+            messages=[{"role": "user", "content": "Reply with the word ready."}],
+            temperature=0.0,
+            max_tokens=10,
+        )
+        _llm_state = "ok" if reply.strip() else "unavailable"
+    except Exception:
+        logger.exception("LLM startup check failed")
+        _llm_state = "unavailable"
+    if _llm_state != "ok":
+        logger.error(
+            "The LLM is not answering. Sessions will be scored on delivery only: "
+            "nothing will check whether the question was answered."
+        )
 
 
 @asynccontextmanager
@@ -179,16 +216,47 @@ async def lifespan(_: FastAPI):
         except Exception:
             logger.exception("Prosody warmup failed; the first session will be slower")
 
+    llm_check = asyncio.create_task(_check_llm())
+
     logger.info("Rate limiting: %s", describe_rate_limiting())
     logger.info("VerboTech API startup complete")
     try:
         yield
     finally:
+        llm_check.cancel()
         engine.dispose()
         logger.info("VerboTech API shutdown complete")
 
 
-app = FastAPI(title="VerboTech ML Streaming Backend", version="3.1.0", lifespan=lifespan)
+def _init_error_tracking() -> None:
+    """Report crashes to Sentry when SENTRY_DSN is set.
+
+    Request bodies and local variables are withheld: here they contain
+    transcripts, resumes and audio.
+    """
+    dsn = os.getenv("SENTRY_DSN", "").strip()
+    if not dsn:
+        return
+    import sentry_sdk
+
+    sentry_sdk.init(
+        dsn=dsn,
+        environment=os.getenv("ENVIRONMENT", "production"),
+        max_request_body_size="never",
+        data_collection={
+            "user_info": False,
+            "http_bodies": [],
+            "stack_frame_variables": False,
+            "database_query_data": False,
+            "queues": False,
+        },
+        traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0")),
+    )
+
+
+_init_error_tracking()
+
+app = FastAPI(title="VerboTech API", version="4.0.0", lifespan=lifespan)
 
 origins = _allowed_origins()
 app.add_middleware(
@@ -196,13 +264,16 @@ app.add_middleware(
     allow_origins=origins,
     # A wildcard origin cannot be combined with credentials.
     allow_credentials="*" not in origins,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+for _module in (practice, account, cohorts):
+    app.include_router(_module.router)
 
 
 # --------------------------------------------------------------- error handling
@@ -325,6 +396,7 @@ def health() -> Dict[str, Any]:
         "status": "ok" if healthy else "degraded",
         "database": "ok" if db_ok else "error",
         "vad_model": "loaded" if detector.is_model_loaded else "fallback_energy_gate",
+        "llm": _llm_state,
         "sample_rate": TARGET_SAMPLE_RATE,
     }
 
@@ -786,13 +858,15 @@ def get_user_sessions(
             detail="You may only read your own session history.",
         )
 
+    # The newest 500, returned oldest first. Ordering ascending before the
+    # limit would hide a prolific user's most recent work.
     sessions = (
         db.query(SessionData)
         .filter(SessionData.user_id == user_id)
-        .order_by(SessionData.timestamp.asc())
+        .order_by(SessionData.timestamp.desc())
         .limit(500)
         .all()
-    )
+    )[::-1]
     return [
         {
             "id": s.id,
@@ -803,6 +877,8 @@ def get_user_sessions(
             "mode": s.mode,
             "avgConfidence": s.confidence_score,
             "deltaScore": s.delta_score,
+            "interviewId": s.interview_id,
+            "hasReport": bool(s.report_json),
             "duration": s.duration,
             "time": s.timestamp.isoformat() if s.timestamp else None,
         }
@@ -1069,6 +1145,18 @@ async def _authenticate_stream(
             },
         )
         await _safe_close(websocket, WS_CLOSE_UNAUTHORIZED, "invalid token")
+        return None
+
+    if account.REQUIRE_CONSENT and not await asyncio.to_thread(account.has_consent, user.uid):
+        await _safe_send_json(
+            websocket,
+            {
+                "type": "error",
+                "code": "consent_required",
+                "message": "Please accept the privacy notice before recording.",
+            },
+        )
+        await _safe_close(websocket, WS_CLOSE_CONSENT_REQUIRED, "consent required")
         return None
 
     if not connection_limiter.try_acquire(user.uid):
@@ -1355,6 +1443,16 @@ async def _handle_text_frame(
             except Exception:
                 # A streak failure must never cost the user their score.
                 logger.exception("Streak update failed for %s", user_id)
+            try:
+                result["session_id"] = await asyncio.to_thread(
+                    store_session,
+                    user_id,
+                    result,
+                    payload.get("session_meta"),
+                    state.sample_count / TARGET_SAMPLE_RATE,
+                )
+            except Exception:
+                logger.exception("Could not store the report for %s", user_id)
 
         logger.info(
             "Session %s scored: valid=%s score=%s status=%s",
