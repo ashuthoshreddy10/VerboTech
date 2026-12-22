@@ -1,27 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion as Motion, AnimatePresence } from "framer-motion";
 import {
-  Activity,
   AlertTriangle,
   Clock,
   Eye,
   EyeOff,
   Loader2,
-  MessagesSquare,
   Mic,
   MicOff,
-  StopCircle,
-  TrendingUp,
+  Square,
   Video,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
 } from "lucide-react";
 
 import { useAudioPipeline, PIPELINE_STATES } from "../utils/useAudioPipeline";
 import { useFaceAnalyzer } from "../utils/useFaceAnalyzer";
-import { getBaselineConfidence } from "../utils/storage";
 import { auth } from "../utils/firebase";
-import { authorizedFetch } from "../utils/apiClient";
+import { api } from "../utils/apiClient";
+import { toAnswer } from "../utils/session";
+import { hush, say, setVoiceEnabled, voiceEnabled, voiceSupported } from "../utils/voice";
 
 const SOCKET_LABELS = {
   disconnected: { text: "Offline", tone: "negative" },
@@ -59,7 +59,7 @@ function InputLevelMeter({ level, speaking }) {
                   ? "var(--danger, #ef4444)"
                   : speaking
                     ? "var(--success, #22c55e)"
-                    : "var(--accent, #6366f1)"
+                    : "var(--accent)"
                 : "rgba(148, 163, 184, 0.18)",
               transition: "background 80ms linear",
             }}
@@ -70,18 +70,31 @@ function InputLevelMeter({ level, speaking }) {
   );
 }
 
-function Speaking({ situation, onFinish, roundNumber = 1 }) {
-  const duration = situation?.duration ?? 90;
-  const mode = situation?.mode || "video";
+const VISIBLE_SIGNAL = {
+  Good: "On camera",
+  "Expressive Communication": "Animated",
+  "Facial Activity (Silent)": "Moving, not speaking",
+  Flat: "Still",
+};
+
+function Speaking({ question, mode, interviewId, position, total, onFinish, onQuit }) {
+  const duration = question.duration ?? 90;
   const isVoiceMode = mode === "voice";
-  const isFollowUp = Boolean(situation?.isFollowUp);
+  const isFollowUp = Boolean(question.isFollowUp);
 
   const [timeLeft, setTimeLeft] = useState(duration);
-  const [confidence, setConfidence] = useState(0);
   const [cameraEnabled, setCameraEnabled] = useState(!isVoiceMode);
   const [hasStarted, setHasStarted] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [sessionToken, setSessionToken] = useState(null);
+  const [voiceOn, setVoiceOn] = useState(voiceEnabled);
+
+  // Read the question before recording starts, never during it: the
+  // microphone would pick the interviewer up as part of the answer.
+  useEffect(() => {
+    if (voiceEnabled()) say(question.text);
+    return hush;
+  }, [question.text]);
 
   const {
     pipelineState,
@@ -107,57 +120,11 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
     liveVad.speech_present
   );
 
-  const confidenceRef = useRef(35);
-  const targetConfidenceRef = useRef(35);
-  const lastSpeechTimeRef = useRef(0);
-  const confidenceSamplesRef = useRef([]);
-  const minConfidenceRef = useRef(100);
   const finalizedRef = useRef(false);
+  const timeLeftRef = useRef(duration);
 
   const isRecording = pipelineState === PIPELINE_STATES.STREAMING;
   const isBlocked = pipelineState === PIPELINE_STATES.ERROR;
-
-  /* ---------------------------------------------------------- countdown */
-
-  // Declared below finalizeSession; see the countdown effect after it.
-
-  /* ------------------------------------------------------- live heuristic */
-
-  useEffect(() => {
-    if (!hasStarted) return;
-
-    const now = Date.now();
-    if (liveVad.speech_present) {
-      lastSpeechTimeRef.current = now;
-      let score = 70;
-      if (!isVoiceMode && cameraEnabled) {
-        if (eyeContact === "Good") score += 15;
-        if (expressiveness === "Expressive Communication") score += 15;
-      }
-      targetConfidenceRef.current = Math.min(95, score);
-    } else if (now - (lastSpeechTimeRef.current || now) > 1500) {
-      targetConfidenceRef.current = Math.max(0, targetConfidenceRef.current - 1.5);
-    }
-
-    const smoothed =
-      confidenceRef.current + (targetConfidenceRef.current - confidenceRef.current) * 0.1;
-    confidenceRef.current = smoothed;
-    const rounded = Math.round(smoothed);
-
-    if (liveVad.speech_present) {
-      setConfidence((prev) => (prev === rounded ? prev : rounded));
-      confidenceSamplesRef.current.push(rounded);
-      minConfidenceRef.current = Math.min(minConfidenceRef.current, rounded);
-    }
-  }, [
-    liveVad.speech_present,
-    eyeContact,
-    expressiveness,
-    cameraEnabled,
-    timeLeft,
-    hasStarted,
-    isVoiceMode,
-  ]);
 
   /* ---------------------------------------------------------- finalization */
 
@@ -166,61 +133,28 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
     finalizedRef.current = true;
     setIsFinalizing(true);
 
-    const samples = confidenceSamplesRef.current;
-    let variance = 0;
-    if (samples.length > 0) {
-      const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
-      variance = samples.reduce((a, b) => a + (b - mean) ** 2, 0) / samples.length;
-    }
-
-    let baseline = null;
-    try {
-      baseline = await Promise.race([
-        getBaselineConfidence(),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("baseline lookup timed out")), 2000)
-        ),
-      ]);
-    } catch (err) {
-      console.warn(err);
-    }
-
     const userId = auth.currentUser?.uid || "guest";
     let analysis = { valid: false, status: "not_run", communication_score: null };
     try {
       analysis = await finishSession({
         user_id: userId,
-        is_onboarding: situation?.isOnboarding || false,
+        is_onboarding: false,
         mode,
-        question_prompt: situation?.text || "",
+        question_prompt: question.text,
+        session_meta: {
+          question_id: question.id || "follow-up",
+          title: question.text,
+          category: question.category || "general",
+          difficulty: question.difficulty || "medium",
+          interview_id: interviewId || "",
+        },
       });
     } catch (err) {
       console.error("Analysis request failed:", err);
       analysis = { valid: false, status: "request_failed", communication_score: null };
     }
 
-    const isValid = Boolean(analysis.valid);
-    const score =
-      isValid && analysis.communication_score != null
-        ? Math.max(0, Math.min(100, Math.round(analysis.communication_score)))
-        : null;
-
-    const deltaConfidence =
-      analysis.delta_score ?? (score != null && baseline != null ? score - baseline : 0);
-
-    let transcript = "No audible speech detected during this session.";
-    if (analysis?.transcript?.text) transcript = analysis.transcript.text;
-    else if (typeof analysis?.transcript === "string" && analysis.transcript.trim())
-      transcript = analysis.transcript;
-
-    // Which engine actually produced the text. The server falls back from the
-    // remote NIM endpoint to local Whisper, so this cannot be hardcoded in the UI.
-    const transcriptProvider = analysis?.transcript?.provider || null;
-    const transcriptModel = analysis?.transcript?.model || null;
-    // Word-level timings drive the synced highlight during replay.
-    const transcriptWords = analysis?.transcript?.words || null;
-
-    // Grab the take before the pipeline tears down - its teardown releases the
+    // Grab the take before the pipeline tears down: teardown releases the
     // retained frames, but the Blob produced here outlives it.
     let recording = null;
     try {
@@ -229,104 +163,41 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
       console.warn("Could not build session replay:", err);
     }
 
-    const metrics = analysis.metrics || {};
-    const silenceCount = metrics.speech?.pause_count ?? stats.pauseCount ?? 0;
-    const silenceRatio =
-      metrics.speech?.speech_ratio != null
-        ? Math.max(0, Math.min(1, 1 - metrics.speech.speech_ratio))
-        : 0;
-
-    const sessionData = {
-      questionId: situation?.id,
-      scenarioTitle: situation?.text,
-      category: situation?.category,
-      difficulty: situation?.difficulty,
-      stakes: situation?.stakes,
-      mode,
-      valid: isValid,
-      status: analysis.status || "unknown",
-      avgConfidence: score,
-      communication_score: score,
-      minConfidence: minConfidenceRef.current,
-      confidenceVariance: variance,
-      silenceCount,
-      silenceRatio,
-      duration,
-      neverSpoke: !isValid && !stats.everSpoke,
-      deltaConfidenceVsCasual: deltaConfidence,
-      transcript,
-      transcriptProvider,
-      transcriptModel,
-      transcriptWords,
-      // Playable WAV of this take, held only in memory for this screen.
-      recordingBlob: recording?.blob || null,
+    const answer = toAnswer({ mode, ...analysis }, question, {
+      recording: recording?.blob || null,
       recordingTruncated: Boolean(recording?.truncated),
-      // Present only when the session was scored - the server withholds the
-      // streak from sessions that produced no speech evidence.
-      streak: analysis.streak || null,
-      evidence: analysis.evidence || {},
-      modalities: analysis.modalities || {},
-      // Set when relevance gated the score, so the report can say why.
-      scoreCappedBy: analysis.score_capped_by || null,
-      // Produced by the same LLM call that scored relevance, so the Feedback
-      // screen does not pay for a second request.
-      critique: analysis.critique || null,
-      // Quantified strengths and focus areas derived from the measured
-      // signals - no extra model call, so it is always present when scored.
-      expressionProfile: analysis.expression_profile || null,
-      metrics,
-      time: new Date().toISOString(),
-    };
+    });
 
-    // Persisted for the History screen and the feedback flywheel. The returned
-    // row id is attached to sessionData so the rating submitted on the next
-    // screen references the real session instead of 0.
-    let persistedId = null;
-    try {
-      const response = await authorizedFetch("/api/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          user_id: userId,
-          question_id: situation?.id || "unknown",
-          scenario_title: situation?.text || "Unknown",
-          category: situation?.category || "Unknown",
-          difficulty: situation?.difficulty || "Unknown",
-          mode,
-          duration,
-          silence_count: silenceCount,
-          silence_ratio: silenceRatio,
-          eye_contact:
-            !isVoiceMode && cameraEnabled ? eyeContact || "Unknown" : "Disabled",
-          expressiveness:
-            !isVoiceMode && cameraEnabled ? expressiveness || "Unknown" : "Disabled",
-          confidence_score: score ?? 0,
-          delta_score: deltaConfidence || 0,
-        }),
-      });
-      if (response.ok) {
-        persistedId = (await response.json())?.session_id ?? null;
+    // The server stores scored answers itself. This covers the case where that
+    // write failed, so the session still reaches the history page.
+    if (answer.valid && answer.id === null) {
+      try {
+        const saved = await api("/api/sessions", {
+          method: "POST",
+          body: {
+            user_id: userId,
+            question_id: question.id || "follow-up",
+            scenario_title: question.text,
+            category: question.category || "general",
+            difficulty: question.difficulty || "medium",
+            mode,
+            duration: duration - timeLeftRef.current,
+            silence_count: answer.pauseCount,
+            silence_ratio:
+              answer.speechRatio === null ? 0 : Math.max(0, Math.min(1, 1 - answer.speechRatio)),
+            confidence_score: answer.score,
+            delta_score: answer.delta ?? 0,
+          },
+        });
+        answer.id = saved.session_id ?? null;
+      } catch (err) {
+        // Losing the history row must not block the user from seeing their result.
+        console.warn("Session persistence failed (non-fatal)", err);
       }
-    } catch (err) {
-      // Losing the history row must not block the user from seeing their result.
-      console.warn("Session persistence failed (non-fatal)", err);
     }
 
-    onFinish({ ...sessionData, id: persistedId });
-  }, [
-    finishSession,
-    getRecording,
-    situation,
-    mode,
-    duration,
-    isVoiceMode,
-    cameraEnabled,
-    eyeContact,
-    expressiveness,
-    stats.pauseCount,
-    stats.everSpoke,
-    onFinish,
-  ]);
+    onFinish(answer);
+  }, [finishSession, getRecording, question, interviewId, mode, duration, onFinish]);
 
   /* ------------------------------------------------------------- countdown */
 
@@ -334,17 +205,17 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
   // `timeLeft === 0`: the transition happens once, inside a timer callback,
   // instead of as a synchronous cascade during render commit.
   useEffect(() => {
-    if (!hasStarted || isBlocked || timeLeft <= 0) return undefined;
+    if (!hasStarted || isBlocked || isFinalizing || timeLeft <= 0) return undefined;
     const timer = setTimeout(() => {
       const next = timeLeft - 1;
       setTimeLeft(next);
+      timeLeftRef.current = next;
       if (next <= 0) finalizeSession();
     }, 1000);
     return () => clearTimeout(timer);
-  }, [timeLeft, hasStarted, isBlocked, finalizeSession]);
+  }, [timeLeft, hasStarted, isBlocked, isFinalizing, finalizeSession]);
 
   const endSessionNow = useCallback(() => {
-    setTimeLeft(0);
     finalizeSession();
   }, [finalizeSession]);
 
@@ -393,69 +264,56 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
     return null;
   }, [errorMessage, pipelineState, socketState, noSignalWarning]);
 
+  const heading = isFollowUp
+    ? "Follow-up question"
+    : total > 1
+      ? `Question ${position} of ${total}`
+      : "Your question";
+
   if (!hasStarted) {
     return (
       <div className="speaking-page">
-        <Motion.div
-          className="card"
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          style={{ maxWidth: "520px", textAlign: "center" }}
-        >
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              background: "rgba(99, 102, 241, 0.1)",
-              border: "1px solid var(--accent, #6366f1)",
-              padding: "4px 12px",
-              borderRadius: "99px",
-              marginBottom: "20px",
-              fontSize: "0.85rem",
-              color: "var(--accent, #6366f1)",
-              fontWeight: 600,
-            }}
-          >
-            {isFollowUp ? <MessagesSquare size={14} /> : isVoiceMode ? <Mic size={14} /> : <Video size={14} />}
-            <span>
-              {isFollowUp
-                ? `Follow-up · Question ${roundNumber}`
-                : isVoiceMode
-                  ? "Voice-Only Mode"
-                  : "Video Interview Mode"}
-            </span>
+        <div className="card" style={{ width: "100%", maxWidth: 600 }}>
+          <div className="row between" style={{ marginBottom: 14 }}>
+            <span className="eyebrow">{heading}</span>
+            {voiceSupported() && (
+              <button
+                className="chip"
+                aria-pressed={voiceOn}
+                onClick={() => {
+                  setVoiceEnabled(!voiceOn);
+                  setVoiceOn(!voiceOn);
+                  if (voiceOn) hush();
+                  else say(question.text);
+                }}
+              >
+                {voiceOn ? <Volume2 size={14} /> : <VolumeX size={14} />} Read aloud
+              </button>
+            )}
           </div>
-
-          <h1 style={{ marginBottom: "16px", fontSize: "2rem" }}>
-            {isFollowUp ? "They asked:" : "Ready?"}
+          <h1 style={{ fontSize: "clamp(1.35rem, 4vw, 1.8rem)", lineHeight: 1.3, letterSpacing: "-0.02em", marginBottom: 16 }}>
+            {question.text}
           </h1>
-          <p style={{ marginBottom: "12px", fontSize: "1.1rem" }}>
-            &ldquo;{situation?.text || "Prepare to speak confidently."}&rdquo;
+          <p className="muted" style={{ marginBottom: 24 }}>
+            Up to {duration} seconds. Your browser will ask for the microphone
+            {isVoiceMode ? "" : " and camera"}.
           </p>
-          <p
-            style={{
-              marginBottom: "28px",
-              fontSize: "0.85rem",
-              color: "var(--text-secondary)",
-            }}
-          >
-            Your browser will ask for microphone access
-            {isVoiceMode ? "" : " and camera access"} when you begin.
-          </p>
-          <button
-            className="btn btn-primary"
-            onClick={() => {
-              setSessionToken(
-                `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-              );
-              setHasStarted(true);
-            }}
-            style={{ width: "100%", padding: "16px" }}
-          >
-            Commence Recording <Mic size={18} style={{ marginLeft: "8px" }} />
-          </button>
-        </Motion.div>
+          <div className="row">
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                hush();
+                setSessionToken(`sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+                setHasStarted(true);
+              }}
+            >
+              <Mic size={17} /> Start recording
+            </button>
+            <button className="btn btn-secondary" onClick={onQuit}>
+              {position > 1 || isFollowUp ? "End interview" : "Back"}
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -476,12 +334,8 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
           >
             <Loader2 size={48} color="var(--success)" />
           </Motion.div>
-          <h1 style={{ marginBottom: "16px" }}>Analyzing Communication</h1>
-          <p>
-            {isVoiceMode
-              ? "Evaluating speech validity, acoustic delivery, and vocal cadence…"
-              : "Evaluating speech validity, acoustic delivery, and eye alignment…"}
-          </p>
+          <h1 style={{ marginBottom: "12px", fontSize: "1.5rem" }}>Scoring your answer</h1>
+          <p>Checking what you said, how you said it, and whether it answers the question.</p>
         </Motion.div>
       </div>
     );
@@ -498,7 +352,7 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
         >
           <MicOff size={44} color="var(--danger, #ef4444)" style={{ marginBottom: "18px" }} />
           <h1 style={{ marginBottom: "12px", fontSize: "1.6rem" }}>
-            Microphone unavailable
+            The microphone is not working
           </h1>
           <p style={{ marginBottom: "28px", color: "var(--text-secondary)" }}>
             {errorMessage}
@@ -511,6 +365,7 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
               setSessionToken(null);
               setHasStarted(false);
               setTimeLeft(duration);
+              timeLeftRef.current = duration;
             }}
           >
             Try again
@@ -560,7 +415,7 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
           <MicOff size={14} color="var(--danger)" />
         )}
         <span style={{ fontSize: "12px", fontWeight: 600 }}>
-          {liveVad.speech_present ? "SPEAKING" : "LISTENING…"}
+          {liveVad.speech_present ? "Hearing you" : "Listening"}
         </span>
       </div>
     </Motion.div>
@@ -584,21 +439,9 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
                 marginBottom: "8px",
               }}
             >
-              <h2>{isFollowUp ? "Follow-up question" : "Current Scenario"}</h2>
-              <span
-                style={{
-                  fontSize: "0.8rem",
-                  color: "var(--text-tertiary)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.05em",
-                }}
-              >
-                {isVoiceMode ? "Voice-Only Mode" : "Video Mode"}
-              </span>
+              <h2>{heading}</h2>
             </div>
-            <p>
-              &ldquo;{situation?.text || "Speak confidently without stopping."}&rdquo;
-            </p>
+            <p>{question.text}</p>
           </div>
 
           <AnimatePresence>
@@ -654,10 +497,10 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
                   borderRadius: "50%",
                   background: liveVad.speech_present
                     ? "rgba(34, 197, 94, 0.15)"
-                    : "rgba(99, 102, 241, 0.15)",
+                    : "var(--accent-soft)",
                   border: liveVad.speech_present
                     ? "2px solid var(--success, #22c55e)"
-                    : "2px solid var(--accent, #6366f1)",
+                    : "2px solid var(--accent)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -669,15 +512,13 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
                   color={
                     liveVad.speech_present
                       ? "var(--success, #22c55e)"
-                      : "var(--accent, #6366f1)"
+                      : "var(--accent)"
                   }
                 />
               </Motion.div>
 
               <h3 style={{ margin: 0, fontSize: "1.2rem", color: "var(--text-primary)" }}>
-                {liveVad.speech_present
-                  ? "Capturing Vocal Delivery"
-                  : "Listening for Speech…"}
+                {liveVad.speech_present ? "Hearing you" : "Start speaking when ready"}
               </h3>
 
               <div style={{ width: "60%", maxWidth: "320px", marginTop: "20px" }}>
@@ -693,7 +534,7 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
               ) : (
                 <div className="camera-off-state">
                   <Video size={48} strokeWidth={1} />
-                  <p>Telemetry disabled</p>
+                  <p>Camera is off</p>
                 </div>
               )}
               {statusBadge}
@@ -715,55 +556,19 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
         <div className="dashboard-side">
           <div className="metrics-panel">
             <div className="metric-header">
-              <span
-                style={{
-                  fontSize: "0.9rem",
-                  color: "var(--text-secondary)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.05em",
-                }}
-              >
-                Session Timer
-              </span>
+              <span className="muted">Time left</span>
               <div className="timer-pill">
                 <Clock size={16} />
                 {formatTime(timeLeft)}
               </div>
             </div>
 
-            <div className="confidence-widget">
-              <div className="confidence-header">
-                <span style={{ fontSize: "0.9rem", color: "var(--text-secondary)" }}>
-                  Acoustic Delivery
-                </span>
-                <span className="confidence-score">
-                  {liveVad.speech_present ? `${confidence}%` : "—"}
-                </span>
-              </div>
-              <div className="progress-track">
-                <Motion.div
-                  className="progress-fill"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${liveVad.speech_present ? confidence : 0}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="signal-list">
+            {/* Only what is actually measured live. The score needs the whole
+                answer, so no running "confidence" number is shown. */}
+            <div className="signal-list" style={{ marginTop: 0 }}>
               <div className="signal-item">
                 <div className="signal-label">
-                  <Activity size={16} /> Speech Status
-                </div>
-                <div
-                  className={`signal-value ${liveVad.speech_present ? "positive" : "neutral"}`}
-                >
-                  {liveVad.speech_present ? "Optimal" : "Waiting for speech"}
-                </div>
-              </div>
-
-              <div className="signal-item">
-                <div className="signal-label">
-                  <Mic size={16} /> Speech Captured
+                  <Mic size={16} /> Speech recorded
                 </div>
                 <div className={`signal-value ${stats.everSpoke ? "positive" : "neutral"}`}>
                   {liveVad.speech_seconds.toFixed(1)}s
@@ -774,7 +579,7 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
                 <>
                   <div className="signal-item">
                     <div className="signal-label">
-                      <Eye size={16} /> Visual Contact
+                      <Eye size={16} /> Eye contact
                     </div>
                     <div
                       className={`signal-value ${
@@ -782,16 +587,16 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
                           ? "neutral"
                           : eyeContact === "Good"
                             ? "positive"
-                            : "negative"
+                            : "neutral"
                       }`}
                     >
-                      {!cameraEnabled ? "Disabled" : eyeContact}
+                      {!cameraEnabled ? "Off" : VISIBLE_SIGNAL[eyeContact] || "Looking away"}
                     </div>
                   </div>
 
                   <div className="signal-item">
                     <div className="signal-label">
-                      <TrendingUp size={16} /> Expressiveness
+                      <Video size={16} /> Expression
                     </div>
                     <div
                       className={`signal-value ${
@@ -802,7 +607,7 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
                             : "neutral"
                       }`}
                     >
-                      {!cameraEnabled ? "Disabled" : expressiveness}
+                      {!cameraEnabled ? "Off" : VISIBLE_SIGNAL[expressiveness] || "Not detected"}
                     </div>
                   </div>
                 </>
@@ -814,19 +619,17 @@ function Speaking({ situation, onFinish, roundNumber = 1 }) {
                 <button
                   className={`btn ${cameraEnabled ? "btn-secondary" : "btn-primary"}`}
                   onClick={() => setCameraEnabled((value) => !value)}
-                  title="Toggle Video Telemetry"
                 >
                   {cameraEnabled ? <EyeOff size={18} /> : <Eye size={18} />}
-                  {cameraEnabled ? "Disable" : "Enable"}
+                  {cameraEnabled ? "Camera off" : "Camera on"}
                 </button>
               )}
               <button
-                className="btn btn-danger"
+                className="btn btn-primary"
                 onClick={endSessionNow}
-                style={{ flex: isVoiceMode ? 1 : "unset" }}
-              >
-                <StopCircle size={18} />
-                End Session
+                              >
+                <Square size={16} />
+                Finish answer
               </button>
             </div>
 

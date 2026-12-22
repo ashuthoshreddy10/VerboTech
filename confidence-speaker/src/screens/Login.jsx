@@ -3,15 +3,22 @@ import {
   signInWithPopup, 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   onAuthStateChanged
 } from "firebase/auth";
 import { auth, googleProvider } from "../utils/firebase";
-import { useNavigate } from "react-router-dom";
+import { Notice } from "../components/ui";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion as Motion } from "framer-motion";
 import { Activity, AlertCircle, Loader2 } from "lucide-react";
 
 export default function Login() {
   const navigate = useNavigate();
+  const requested = useLocation().state?.from;
+  // Only ever a path inside this app.
+  const destination = /^\/(?!\/)/.test(requested || "") ? requested : "/app";
+  const [notice, setNotice] = useState("");
   const [isLogin, setIsLogin] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,26 +30,30 @@ export default function Login() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       if (user) {
-        navigate("/");
+        navigate(destination, { replace: true });
       } else {
         setPageLoading(false);
       }
     });
     return unsub;
-  }, [navigate]);
+  }, [navigate, destination]);
 
   const getFriendlyError = (code) => {
     switch (code) {
       case "auth/invalid-credential":
       case "auth/user-not-found":
       case "auth/wrong-password":
-        return "Invalid email or password.";
+        return "That email and password do not match.";
       case "auth/email-already-in-use":
         return "An account with this email already exists.";
       case "auth/weak-password":
-        return "Password should be at least 6 characters.";
+        return "Use a password of at least 6 characters.";
       case "auth/invalid-email":
         return "Please enter a valid email address.";
+      case "auth/too-many-requests":
+        return "Too many attempts. Wait a few minutes or reset your password.";
+      case "auth/network-request-failed":
+        return "No connection. Check your internet and try again.";
       default:
         return "An unexpected error occurred. Please try again.";
     }
@@ -62,9 +73,11 @@ export default function Login() {
       if (isLogin) {
         await signInWithEmailAndPassword(auth, email, password);
       } else {
-        await createUserWithEmailAndPassword(auth, email, password);
+        const { user } = await createUserWithEmailAndPassword(auth, email, password);
+        // Not required to continue, and can be resent from the account page.
+        sendEmailVerification(user).catch((err) => console.warn("Verification email failed", err));
       }
-      navigate("/"); 
+      navigate(destination, { replace: true }); 
     } catch (err) {
       console.error(err);
       setError(getFriendlyError(err.code));
@@ -73,12 +86,31 @@ export default function Login() {
     }
   };
 
+  const handleReset = async () => {
+    setNotice("");
+    if (!email) {
+      setError("Enter your email above, then choose Forgot password.");
+      return;
+    }
+    setError("");
+    try {
+      await sendPasswordResetEmail(auth, email);
+    } catch (err) {
+      if (err.code !== "auth/user-not-found") {
+        setError(getFriendlyError(err.code));
+        return;
+      }
+    }
+    // Worded the same either way, so it does not reveal who has an account.
+    setNotice("If that email has an account, a reset link is on its way.");
+  };
+
   const handleGoogleLogin = async () => {
     setGoogleLoading(true);
     setError("");
     try {
       await signInWithPopup(auth, googleProvider);
-      navigate("/");
+      navigate(destination, { replace: true });
     } catch (err) {
       console.error("Google sign-in error", err);
       const code = err?.code || "unknown-error";
@@ -92,7 +124,7 @@ export default function Login() {
       } else if (code === "auth/operation-not-supported-in-this-environment") {
         setError("Google sign-in is not supported in this browser environment.");
       } else {
-        setError(`Google sign-in failed: ${err?.message || "Please try again."}`);
+        setError("Google sign-in did not work. Please try again.");
       }
     } finally {
       setGoogleLoading(false);
@@ -102,7 +134,7 @@ export default function Login() {
   if (pageLoading) {
     return (
       <div className="auth-page" style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
-        <Loader2 size={32} className="lucide-spin" color="var(--text-secondary)" />
+        <Loader2 size={32} className="spin" color="var(--text-secondary)" />
       </div>
     );
   }
@@ -116,8 +148,8 @@ export default function Login() {
         transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
       >
         <div className="auth-header">
-          <h1 className="brand"><Activity size={24} /> VerboTech</h1>
-          <p>{isLogin ? "Welcome back" : "Create an account"}</p>
+          <Link to="/" className="brand"><Activity size={24} color="var(--accent)" /> VerboTech</Link>
+          <h1 style={{ fontSize: "1.25rem" }}>{isLogin ? "Sign in" : "Create your account"}</h1>
         </div>
 
         <AnimatePresence mode="wait">
@@ -127,12 +159,15 @@ export default function Login() {
               animate={{ opacity: 1, height: "auto", scale: 1 }}
               exit={{ opacity: 0, height: 0, scale: 0.95 }}
               className="auth-error"
+              role="alert"
             >
               <AlertCircle size={16} />
               {error}
             </Motion.div>
           )}
         </AnimatePresence>
+
+        {notice && <Notice kind="good" role="status" style={{ marginBottom: 16 }}>{notice}</Notice>}
 
         <form className="auth-form" onSubmit={handleEmailAuth}>
           <div className="input-group">
@@ -169,12 +204,17 @@ export default function Login() {
             style={{ width: "100%", marginTop: "8px" }}
             disabled={loading || googleLoading}
           >
-            {loading ? <Loader2 size={18} className="lucide-spin" /> : (isLogin ? "Sign In" : "Sign Up")}
+            {loading ? <Loader2 size={18} className="spin" /> : (isLogin ? "Sign in" : "Create account")}
           </button>
+          {isLogin && (
+            <button type="button" className="link" onClick={handleReset} disabled={loading || googleLoading} style={{ fontSize: "0.9rem" }}>
+              Forgot password?
+            </button>
+          )}
         </form>
 
         <div className="auth-separator">
-          <span>OR</span>
+          <span>or</span>
         </div>
 
         <button 
@@ -183,7 +223,7 @@ export default function Login() {
           disabled={loading || googleLoading}
         >
           {googleLoading ? (
-            <Loader2 size={18} className="lucide-spin" />
+            <Loader2 size={18} className="spin" />
           ) : (
             <>
               <svg width="18" height="18" viewBox="0 0 24 24">

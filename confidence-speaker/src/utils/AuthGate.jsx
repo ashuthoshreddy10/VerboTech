@@ -1,28 +1,27 @@
 import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
+import { Navigate, useLocation } from "react-router-dom";
 import { auth } from "./firebase";
-import { Navigate } from "react-router-dom";
+import AppShell from "../components/AppShell";
+import ConsentGate from "../components/ConsentGate";
+import { Loading } from "../components/ui";
 
-export default function AuthGate({ children }) {
+/** Layout route for everything that needs a signed-in, consenting user. */
+export default function AuthGate() {
   const [user, setUser] = useState(undefined);
+  const location = useLocation();
 
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setUser(u);
-    });
-    return unsub;
-  }, []);
+  useEffect(() => onAuthStateChanged(auth, setUser), []);
 
-  if (user === undefined) {
-    // 🔄 Show minimal loader instead of blank screen
-    return <div className="auth-loading">Loading…</div>;
-  }
-
+  if (user === undefined) return <Loading />;
   if (!user) {
-    // ❌ Not logged in → force login route
-    return <Navigate to="/login" />;
+    // Remembered so a shared link (a cohort invite, say) survives signing in.
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
-
-  // ✅ Logged in → show app
-  return children;
+  return (
+    // Keyed: another account on this browser must be asked for its own consent.
+    <ConsentGate key={user.uid}>
+      <AppShell />
+    </ConsentGate>
+  );
 }

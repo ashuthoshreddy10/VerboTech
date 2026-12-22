@@ -141,7 +141,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            background: "var(--accent, #6366f1)",
+            background: "var(--accent)",
             // --accent is white in this theme; white-on-white would hide the icon.
             color: "var(--bg-dark, #000)",
             flexShrink: 0,
@@ -192,7 +192,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
               width: `${Math.min(100, progress)}%`,
               height: "100%",
               borderRadius: "4px",
-              background: "var(--accent, #6366f1)",
+              background: "var(--accent)",
               transition: "width 60ms linear",
             }}
           />
@@ -237,7 +237,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
                   cursor: "pointer",
                   padding: "1px 2px",
                   borderRadius: "3px",
-                  background: isActive ? "var(--accent, #6366f1)" : "transparent",
+                  background: isActive ? "var(--accent)" : "transparent",
                   color: isActive
                     ? "var(--bg-dark, #000)"
                     : unsure

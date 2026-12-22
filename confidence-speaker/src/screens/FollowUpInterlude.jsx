@@ -16,7 +16,7 @@ import { fetchFollowUpQuestion } from "../utils/apiClient";
  * outcome (the model was unreachable, or there was nothing to probe), not an
  * error worth showing the user.
  */
-export default function FollowUpInterlude({ round, situation, onQuestion, onSkip }) {
+export default function FollowUpInterlude({ round, onQuestion, onSkip }) {
   const [tooSlow, setTooSlow] = useState(false);
   const requestRef = useRef(null);
 
@@ -29,10 +29,10 @@ export default function FollowUpInterlude({ round, situation, onQuestion, onSkip
     // the interstitial hangs forever on a request that actually succeeded.
     if (!requestRef.current) {
       requestRef.current = fetchFollowUpQuestion({
-        questionPrompt: round?.scenarioTitle || situation?.text || "",
-        transcript: round?.transcript || "",
-        mode: round?.mode || situation?.mode || "video",
-        relevance: round?.metrics?.relevance?.relevance_score ?? null,
+        questionPrompt: round.question,
+        transcript: round.transcript,
+        mode: round.mode,
+        relevance: round.relevance,
       });
     }
 
@@ -46,7 +46,7 @@ export default function FollowUpInterlude({ round, situation, onQuestion, onSkip
     return () => {
       active = false;
     };
-  }, [round, situation, onQuestion, onSkip]);
+  }, [round, onQuestion, onSkip]);
 
   // Reassurance if the model is being slow; the request itself is capped
   // server-side, so this only ever precedes a resolution.
@@ -56,7 +56,7 @@ export default function FollowUpInterlude({ round, situation, onQuestion, onSkip
   }, []);
 
   return (
-    <div className="speaking-page">
+    <div className="speaking-page" role="status">
       <Motion.div
         className="card"
         initial={{ opacity: 0, scale: 0.96 }}
@@ -71,21 +71,21 @@ export default function FollowUpInterlude({ round, situation, onQuestion, onSkip
             height: "72px",
             borderRadius: "50%",
             margin: "0 auto 22px",
-            background: "rgba(99, 102, 241, 0.12)",
-            border: "2px solid var(--accent, #6366f1)",
+            background: "var(--accent-soft)",
+            border: "2px solid var(--accent)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <MessagesSquare size={30} color="var(--accent, #6366f1)" />
+          <MessagesSquare size={30} color="var(--accent)" />
         </Motion.div>
 
         <h1 style={{ marginBottom: "12px", fontSize: "1.6rem" }}>
-          The interviewer is considering your answer…
+          Thinking about your answer…
         </h1>
         <p style={{ color: "var(--text-secondary)" }}>
-          They are about to follow up on what you just said.
+          A follow-up question is on its way.
         </p>
 
         {tooSlow && (
@@ -94,7 +94,7 @@ export default function FollowUpInterlude({ round, situation, onQuestion, onSkip
             animate={{ opacity: 1 }}
             style={{ marginTop: "18px", fontSize: "0.85rem", color: "var(--text-tertiary)" }}
           >
-            Still thinking — this takes a moment.
+            Still working on it.
           </Motion.p>
         )}
       </Motion.div>

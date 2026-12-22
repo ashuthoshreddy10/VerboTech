@@ -52,7 +52,7 @@ def _owned(db: Session, cohort_id: str, uid: str) -> Cohort:
         db.query(Cohort).filter(Cohort.id == cohort_id, Cohort.owner_id == uid).first()
     )
     if cohort is None:
-        raise HTTPException(404, "Cohort not found.")
+        raise HTTPException(404, "Group not found.")
     return cohort
 
 
@@ -65,7 +65,7 @@ def create_cohort(
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
     if db.query(Cohort).filter(Cohort.owner_id == user.uid).count() >= MAX_COHORTS_PER_OWNER:
-        raise HTTPException(409, "You have reached the limit of cohorts.")
+        raise HTTPException(409, "You have reached the limit of groups.")
     cohort = Cohort(
         id=uuid.uuid4().hex,
         name=body.name.strip(),
@@ -117,7 +117,7 @@ def join_cohort(
         db.query(Cohort).filter(Cohort.join_code == body.code.strip().upper()).first()
     )
     if cohort is None:
-        raise HTTPException(404, "That code does not match a cohort.")
+        raise HTTPException(404, "That code does not match a group.")
     member = (
         db.query(CohortMember)
         .filter(CohortMember.cohort_id == cohort.id, CohortMember.user_id == user.uid)
@@ -125,7 +125,7 @@ def join_cohort(
     )
     if member is None:
         if db.query(CohortMember).filter(CohortMember.cohort_id == cohort.id).count() >= MAX_MEMBERS:
-            raise HTTPException(409, "This cohort is full.")
+            raise HTTPException(409, "This group is full.")
         member = CohortMember(cohort_id=cohort.id, user_id=user.uid)
         db.add(member)
     member.display_name = body.display_name.strip()

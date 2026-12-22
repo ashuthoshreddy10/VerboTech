@@ -33,7 +33,7 @@ self.addEventListener("push", (event) => {
     tag: payload.tag || "verbotech",
     renotify: false,
     requireInteraction: false,
-    data: { url: payload.url || "/" },
+    data: { url: payload.url || "/app" },
   };
 
   event.waitUntil(self.registration.showNotification(title, options));
@@ -41,7 +41,7 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = event.notification.data?.url || "/";
+  const target = event.notification.data?.url || "/app";
 
   // Focus an existing tab if the app is already open; only open a new one as
   // a fallback, so clicking a reminder never produces a duplicate window.

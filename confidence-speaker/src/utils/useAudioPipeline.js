@@ -74,6 +74,22 @@ const SILENCE_METER_FLOOR_DB = -55;
 // the rejection.
 const WS_CLOSE_UNAUTHORIZED = 4401;
 const WS_CLOSE_RATE_LIMITED = 4429;
+const WS_CLOSE_CONSENT_REQUIRED = 4403;
+
+const REJECTIONS = {
+  [WS_CLOSE_UNAUTHORIZED]: {
+    status: "unauthorized",
+    message: "Your session has expired. Please sign in again.",
+  },
+  [WS_CLOSE_RATE_LIMITED]: {
+    status: "rate_limited",
+    message: "Too many active practice sessions. Close another tab and try again.",
+  },
+  [WS_CLOSE_CONSENT_REQUIRED]: {
+    status: "consent_required",
+    message: "Please reload the page and accept the privacy notice before recording.",
+  },
+};
 
 function permissionErrorMessage(err) {
   switch (err?.name) {
@@ -310,10 +326,11 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
         return;
       }
 
-      if (event.code === WS_CLOSE_UNAUTHORIZED || event.code === WS_CLOSE_RATE_LIMITED) {
+      const rejection = REJECTIONS[event.code];
+      if (rejection) {
         // Retrying immediately would just repeat the same rejection - the
         // token was invalid/expired, or this account already has too many
-        // sessions running. No auto-reconnect for either.
+        // sessions running. No auto-reconnect for any of these.
         setSocketState(SOCKET_STATES.FAILED);
         if (finalizeResolveRef.current) {
           const resolve = finalizeResolveRef.current;
@@ -322,14 +339,10 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
           resolve({
             valid: false,
             communication_score: null,
-            status: event.code === WS_CLOSE_RATE_LIMITED ? "rate_limited" : "unauthorized",
+            status: rejection.status,
           });
         } else {
-          setErrorMessage(
-            event.code === WS_CLOSE_RATE_LIMITED
-              ? "Too many active practice sessions. Close another tab and try again."
-              : "Your session has expired. Please sign in again."
-          );
+          setErrorMessage(rejection.message);
         }
         return;
       }
@@ -586,6 +599,7 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
       is_onboarding: isOnboarding,
       mode: sessionMode,
       question_prompt: questionPrompt,
+      session_meta: sessionMeta,
     } = {}) => {
       setPipelineState(PIPELINE_STATES.FINALIZING);
 
@@ -624,6 +638,8 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
           mode: sessionMode || mode,
           // Scored against this; without it the backend can only judge delivery.
           question_prompt: questionPrompt || "",
+          // Labels for the stored report; the server scores without them.
+          session_meta: sessionMeta || null,
         });
       });
     },
