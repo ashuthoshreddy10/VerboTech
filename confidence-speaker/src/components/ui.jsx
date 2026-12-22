@@ -41,11 +41,11 @@ export function SwitchRow({ checked, onChange, title, children }) {
 }
 
 export function Change({ value, suffix = "" }) {
-  if (typeof value !== "number") return null;
-  const flat = Math.abs(value) < 0.05;
+  // "0.0" says nothing, and the first session is its own baseline.
+  if (typeof value !== "number" || Math.abs(value) < 0.05) return null;
   return (
-    <span className={flat ? "tone-none" : value > 0 ? "tone-good" : "tone-poor"} style={{ fontSize: "0.88rem", fontWeight: 600 }}>
-      {value > 0 && !flat ? "+" : ""}
+    <span className={value > 0 ? "tone-good" : "tone-poor"} style={{ fontSize: "0.88rem", fontWeight: 600 }}>
+      {value > 0 ? "+" : ""}
       {value.toFixed(1)}
       {suffix}
     </span>

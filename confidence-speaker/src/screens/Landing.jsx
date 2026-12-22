@@ -56,7 +56,7 @@ export default function Landing() {
             <p className="lead">A score is only useful if you know where it came from.</p>
             <div className="grid-3" style={{ gap: 28 }}>
               <div><h3>Off-topic answers score low</h3><p>A confident answer to a different question does not pass. If we could not check relevance, the report says so.</p></div>
-              <div><h3>Nothing made up</h3><p>Rewritten answers use your facts. Where a number is missing, you get a gap to fill, not an invented result.</p></div>
+              <div><h3>No invented results</h3><p>Rewritten answers never add a number you did not say. Where a fact is missing, you get a gap to fill.</p></div>
               <div><h3>Your recording is not kept</h3><p>Audio is scored and discarded. Camera pictures never leave your device. Delete any report, or everything.</p></div>
             </div>
           </div>

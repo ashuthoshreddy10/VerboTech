@@ -105,7 +105,7 @@ export default function InterviewSetup({ onStart }) {
           <ol className="panel list" style={{ listStyle: "none" }}>
             {plan.questions.map((q, i) => (
               <li key={i} className="row" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}>
-                <b className="tone-none" style={{ width: 22 }}>{i + 1}</b>
+                <b className="tone-none" style={{ width: 22, flexShrink: 0 }}>{i + 1}</b>
                 <div>
                   <div style={{ lineHeight: 1.5 }}>{q.text}</div>
                   <div className="small">{categoryLabel(q.category)}</div>

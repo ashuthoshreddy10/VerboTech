@@ -75,7 +75,7 @@ export default function Situation({ onStart }) {
       <div className="stack">
         {offline && <Notice kind="warn">The question library could not be reached, so this is a small built-in set.</Notice>}
         {suggested && card(suggested, "Suggested for you")}
-        {today && today.id !== suggested?.id && card(today, daily.streak?.practiced_today ? "Today's challenge, done" : "Today's challenge")}
+        {today && today.id !== suggested?.id && card(today, "Today's challenge")}
 
         <div className="field" style={{ position: "relative" }}>
           <label className="sr-only" htmlFor="q-search">Search questions</label>

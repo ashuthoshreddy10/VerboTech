@@ -100,7 +100,7 @@ export default function CohortDashboard() {
           <Notice title="Nobody has joined yet">Share the invite link or the code. Members appear here as soon as they join.</Notice>
         ) : (
           <>
-            <div className="grid-3">
+            <div className="grid-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
               {[
                 ["Members", summary.members],
                 ["Practised in the last week", summary.active],

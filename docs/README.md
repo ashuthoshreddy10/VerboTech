@@ -15,6 +15,7 @@ Welcome to the VerboTech technical documentation hub. This repository is designe
 - [Setup & Onboarding](setup.md)
 - [Environment Variables](environment.md)
 - [Security](security.md)
+- [Launch Checklist](launch-checklist.md)
 - [Contributing](contributing.md)
 - [Roadmap](roadmap.md)
 

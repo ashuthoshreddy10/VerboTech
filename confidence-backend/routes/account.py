@@ -22,6 +22,7 @@ from db import (
     UserBaseline,
     UserConsent,
     UserStreak,
+    as_utc,
     get_db,
     session_scope,
 )
@@ -105,7 +106,9 @@ def _row_dict(row: Any) -> Dict[str, Any]:
         value = getattr(row, column.name)
         if column.name.endswith("_json") and value:
             value = json.loads(value)
-        elif isinstance(value, (datetime.date, datetime.datetime)):
+        elif isinstance(value, datetime.datetime):
+            value = as_utc(value).isoformat()
+        elif isinstance(value, datetime.date):
             value = value.isoformat()
         out[column.name] = value
     # Push keys are credentials for the user's browser, not data about them.

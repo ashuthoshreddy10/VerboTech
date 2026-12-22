@@ -14,7 +14,11 @@ const LINKS = [
 /** Navigation around every signed-in page. */
 export default function AppShell() {
   const { pathname } = useLocation();
-  useEffect(() => window.scrollTo(0, 0), [pathname]);
+  useEffect(() => {
+    // Braces matter: newer browsers return a promise from scrollTo, which
+    // React would try to call as this effect's cleanup.
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   return (
     <>

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from auth import AuthenticatedUser, get_current_user
-from db import InterviewPlan, Question, SessionData, get_db
+from db import InterviewPlan, Question, SessionData, as_utc, get_db
 from insights import recommendation, skill_summary
 from ml.llm.answer_coach import improve_answer
 from ml.llm.interview_plan import generate_questions
@@ -49,7 +49,7 @@ def _plan_dict(plan: InterviewPlan) -> Dict[str, Any]:
         "role": plan.role,
         "company": plan.company,
         "tailored": bool(plan.tailored),
-        "created_at": plan.created_at.isoformat() if plan.created_at else None,
+        "created_at": as_utc(plan.created_at).isoformat() if plan.created_at else None,
         "questions": json.loads(plan.questions_json),
     }
 
@@ -193,7 +193,7 @@ def get_report(
         "category": row.category,
         "difficulty": row.difficulty,
         "duration": row.duration,
-        "time": row.timestamp.isoformat() if row.timestamp else None,
+        "time": as_utc(row.timestamp).isoformat() if row.timestamp else None,
         "transcript": row.transcript or "",
         "report": loads(row.report_json),
     }

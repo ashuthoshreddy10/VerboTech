@@ -169,7 +169,7 @@ The architecture is built for progressive scaling.
 - **Frontend** — deploy static assets to a CDN or edge host.
 - **Gateway** — scale FastAPI behind a load balancer.
 - **Workers** — scale Celery workers independently.
-- **Storage** — migrate from SQLite to PostgreSQL and use S3-compatible storage for raw session artifacts.
+- **Storage** — PostgreSQL. Raw audio is never stored, so there is no artifact storage to run.
 
 ### Performance considerations
 

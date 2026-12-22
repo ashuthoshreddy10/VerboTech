@@ -13,7 +13,7 @@ const CAP_TEXT = {
   ],
   default: [
     "This only partly answered the question",
-    "Your answer stayed general. Tie it to your own experience to raise the score.",
+    "Some of it was relevant. Answer the question directly in your first sentence to raise the score.",
   ],
 };
 
@@ -52,7 +52,7 @@ function StrongerAnswer({ answer }) {
           </ul>
         )}
         <p className="small" style={{ marginTop: 16 }}>
-          Written from your own words. {text.includes("[") && "Fill the highlighted gaps with real facts. "}Say it your way rather than memorising it.
+          {text.includes("[") && "Fill the highlighted gaps with real facts. "}An AI wrote this from your transcript, so check every line is true before you use it.
         </p>
       </section>
     );
@@ -60,7 +60,7 @@ function StrongerAnswer({ answer }) {
   return (
     <section className="panel no-print">
       <h2>Hear how it could sound</h2>
-      <p style={{ marginBottom: 16 }}>Rewrites your answer using only what you said, and marks the facts it needs from you.</p>
+      <p style={{ marginBottom: 16 }}>Rewrites your answer from what you said, and marks the facts it needs from you.</p>
       {state.status === "error" && <Notice kind="bad" style={{ marginBottom: 14 }}>{state.message}</Notice>}
       <button className="btn btn-secondary" onClick={write} disabled={state.status === "busy"}>
         {state.status === "busy" ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}

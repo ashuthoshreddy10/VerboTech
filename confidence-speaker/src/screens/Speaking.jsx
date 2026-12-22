@@ -621,7 +621,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
                   onClick={() => setCameraEnabled((value) => !value)}
                 >
                   {cameraEnabled ? <EyeOff size={18} /> : <Eye size={18} />}
-                  {cameraEnabled ? "Camera off" : "Camera on"}
+                  {cameraEnabled ? "Hide" : "Camera"}
                 </button>
               )}
               <button

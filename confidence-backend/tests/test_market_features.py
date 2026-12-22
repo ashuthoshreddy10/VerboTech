@@ -18,7 +18,7 @@ import db as database  # noqa: E402
 import main  # noqa: E402
 from auth import AuthenticatedUser, get_current_user  # noqa: E402
 from insights import progress, recommendation, skill_summary  # noqa: E402
-from ml.llm.answer_coach import improve_answer, invented_numbers  # noqa: E402
+from ml.llm.answer_coach import MOTIVE_GAP, gap_invented_motives, improve_answer, invented_numbers  # noqa: E402
 from ml.llm.assessment import _extract  # noqa: E402
 from ml.llm.interview_plan import generate_questions  # noqa: E402
 from reports import store_session  # noqa: E402
@@ -93,6 +93,16 @@ class TestAnswerCoach(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(invented_numbers(self.SAID, "In 3 days, with 5 people [add 10%]"), set())
         self.assertEqual(invented_numbers(self.SAID, "It cut costs by 32%"), {"32"})
 
+    def test_unvoiced_motives_become_gaps(self):
+        fix = gap_invented_motives
+        self.assertEqual(
+            fix(self.SAID, "I\u2019m interested in builds because I enjoy puzzles. I fixed it."),
+            f"{MOTIVE_GAP} I fixed it.",
+        )
+        for kept in ("I want this because [your reason].", "We did more work like that."):
+            self.assertEqual(fix(self.SAID, kept), kept)
+        self.assertEqual(fix("I like to learn", "I like to learn new tools."), "I like to learn new tools.")
+
     async def test_fabricated_metric_is_rejected(self):
         lie = json.dumps({"answer": "I fixed the build in 3 days, which raised revenue by 32 percent.", "changes": []})
         self.assertIsNone(await improve_answer("Tell me", self.SAID, provider=Fake(lie, lie)))
@@ -147,9 +157,17 @@ class TestReports(ApiCase):
         self.assertEqual((body["title"], body["duration"]), ("Why us?", 32))
         self.assertEqual(body["transcript"], "a private answer")
         self.assertEqual(body["report"]["critique"], "Name the project.")
+        self.assertTrue(body["time"].endswith("+00:00"), "the browser needs the offset")
         self.as_(BOB)
         self.assertEqual(self.client.get(f"/api/reports/{sid}").status_code, 404)
         self.assertEqual(self.client.delete(f"/api/reports/{sid}").status_code, 404)
+
+    def test_history_lists_the_stored_session(self):
+        sid = store_session(ALICE.uid, result(64.0), {"title": "T"}, 9)
+        self.as_(ALICE)
+        rows = self.client.get(f"/api/sessions/{ALICE.uid}").json()
+        self.assertEqual([(r["id"], r["avgConfidence"], r["hasReport"]) for r in rows], [(sid, 64.0, True)])
+        self.assertTrue(rows[0]["time"].endswith("+00:00"))
 
     def test_malformed_client_metadata_does_not_lose_the_session(self):
         self.assertGreater(store_session(ALICE.uid, result(), "junk", 5), 0)

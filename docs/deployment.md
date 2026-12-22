@@ -15,7 +15,6 @@ VerboTech splits into two production services:
 - Backend: Render, Fly.io, AWS ECS / Fargate, or Google Cloud Run
 - Database: PostgreSQL
 - Broker: Redis (managed service)
-- Artifact storage: AWS S3, GCP Cloud Storage, or Azure Blob
 - Logging/monitoring: Datadog / New Relic / Prometheus + Grafana
 
 ## Deployment Topology
@@ -31,14 +30,10 @@ flowchart LR
     PG[PostgreSQL]
     Worker[Celery Worker Pool]
   end
-  subgraph Storage
-    S3[Blob Storage]
-  end
 
   FE -->|REST/WebSocket| API
   API -->|Queue| Redis
   Worker -->|Read/Write| PG
-  Worker -->|Artifacts| S3
   API -->|Metadata| PG
 ```
 
@@ -106,39 +101,22 @@ tool; Alembic is the natural fit and is not yet set up.
    - `cd confidence-backend && docker build -t verbo-backend .`
 3. Deploy backend and worker services separately
 4. Connect backend to managed Redis and PostgreSQL
-5. Validate the `/` health endpoint and WebSocket flow
+5. Validate the `/health` endpoint and WebSocket flow
 
-## CI/CD Recommendations
+## CI
 
-A mature pipeline should include:
+`.github/workflows/ci.yml` runs on every pull request: the backend tests on both
+SQLite and PostgreSQL, the frontend lint, tests and build, and a check for known
+vulnerabilities. Make these checks required on `main` in the repository settings.
 
-- **Linting** — ESLint for frontend, Python linting for backend.
-- **Type & schema validation** — React type checking and Pydantic model validation.
-- **Security scanning** — dependency vulnerability checks for `npm` and Python.
-- **Integration tests** — API smoke tests and WebSocket smoke tests.
-- **Artifact publishing** — frontend build artifacts deployed to CDN.
-- **Deployment gating** — require passing pipeline before production.
+## Monitoring
 
-## Monitoring and Logging
+- `GET /health` reports the database, the speech model and the AI model.
+- Set `SENTRY_DSN` for errors.
+- Set `LOG_FORMAT=json` for log collection.
+- Queue length and scoring time are not published as metrics yet.
 
-### Backend telemetry
-
-- Use structured logs for API request IDs, session IDs, and errors.
-- Capture WebSocket connection lifecycle events.
-- Publish metrics for queue length, task latency, and inference duration.
-
-### Worker observability
-
-- Monitor Celery task success, retry, and failure rates.
-- Observe Redis queue depth and worker availability.
-- Track model inference time and backpressure.
-
-### Suggested tools
-
-- Prometheus + Grafana
-- Sentry or Rollbar
-- Datadog or New Relic
-- Loki for centralized log storage
+Go through [launch-checklist.md](launch-checklist.md) before going live.
 
 ## Performance Optimization
 

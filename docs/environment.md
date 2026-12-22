@@ -1,80 +1,46 @@
 # Environment Variables
 
-This document describes the environment variables used by VerboTech in development and production.
+`confidence-backend/.env.example` and `.env.docker.example` are the templates.
+This page lists what you need to decide; tuning values not listed here have
+working defaults and are explained in the template.
 
-## Frontend Variables
+## Frontend (build time)
 
-The frontend uses Vite environment variables and expects them to be prefixed with `VITE_`.
+| Variable | Needed | Meaning |
+|---|---|---|
+| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` | yes | Firebase web config. Public by design |
+| `VITE_SUPPORT_EMAIL` | **before launch** | Contact address on the privacy and terms pages. They show a placeholder without it |
+| `VITE_BACKEND_URL` | if the API is on another origin | API address |
 
-| Variable | Description | Required | Example |
-|---|---|---|---|
-| `VITE_FIREBASE_API_KEY` | Firebase project API key for authentication and app initialization | yes | `AIza...` |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Firebase auth domain | yes | `verbotech-a6953.firebaseapp.com` |
-| `VITE_FIREBASE_PROJECT_ID` | Firebase project ID | yes | `verbotech-a6953` |
-| `VITE_FIREBASE_APP_ID` | Firebase application identifier | yes | `1:290443785030:web:...` |
+## Backend: needed in production
 
-## Backend Variables
+| Variable | Meaning |
+|---|---|
+| `FIREBASE_PROJECT_ID` | Without it every token is rejected |
+| `DATABASE_URL` | PostgreSQL. SQLite is for local work only |
+| `REDIS_URL` | Task queue and shared rate limits |
+| `CORS_ALLOW_ORIGINS` | Your real site address |
+| `REQUIRE_CONSENT` | `true`. It is `false` by default outside Docker |
+| `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Any OpenAI-compatible service. Or use `NVIDIA_LLM_API_KEY` and `NVIDIA_LLM_MODEL` for NVIDIA |
 
-| Variable | Description | Required | Example |
-|---|---|---|---|
-| `REDIS_URL` | Redis broker URL for Celery tasks | yes | `redis://localhost:6379/0` |
-| `DATABASE_URL` | SQLAlchemy connection string for session persistence | yes | `sqlite:///./confidence.db` or `postgresql+psycopg://user:pass@host:5432/db` |
-| `ASR_PROVIDER` | Speech-to-Text provider engine | yes | `nvidia` |
-| `NVIDIA_NIM_ASR_URL` | Remote NVIDIA Speech NIM Realtime WebSocket URL | yes | `ws://<cloud-gpu-ip>:9000/v1/realtime?intent=transcription` |
-| `NVIDIA_NIM_MODEL` | Application-level NIM model identifier | yes | `parakeet-1.1b-ctc` |
-| `NVIDIA_NIM_CHUNK_MS` | Configurable ASR buffering target (ms) | no | `160` |
-| `NVIDIA_NIM_CLIENT_SECRET` | Optional runtime WebSocket client secret | no | `client-secret-token` |
-| `ENVIRONMENT` | Deployment environment name | no | `development`, `staging`, `production` |
-| `AWS_S3_BUCKET` | S3 bucket name for raw session artifact storage | no | `verbotech-artifacts` |
-| `AWS_ACCESS_KEY_ID` | AWS access key ID for object storage | no | `AKIA...` |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret access key for object storage | no | `*****` |
-| `JWT_SECRET` | Secret used for signing auth tokens in future secured endpoints | no | `super-secret-key` |
+Without a working LLM, answers are still scored, but nothing checks whether they
+addressed the question, and interviews fall back to library questions.
 
-## Recommended Environment Setup
+## Backend: optional
 
-### Frontend
+| Variable | Default | Meaning |
+|---|---|---|
+| `NVIDIA_LLM_FALLBACK_MODELS` | a smaller model | Tried when the main model has been retired |
+| `LLM_EXTRA_BODY` | empty | JSON merged into each LLM request |
+| `LLM_STARTUP_CHECK` | `true` | Check the model at startup |
+| `NVIDIA_NIM_ASR_URL` | empty | Remote speech recognition. Empty uses local Whisper |
+| `WHISPER_MODEL`, `WHISPER_LANGUAGE` | see template, `en` | Local speech recognition |
+| `TRANSCRIPT_RETENTION_DAYS` | `365` | Then `python -m jobs.purge_expired` erases transcripts and reports. `0` keeps them |
+| `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | empty, `0` | Error tracking. Request bodies, users and variables are not sent |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | empty | Reminders. Create with the job in `jobs/` |
+| `RELEVANCE_MIN_CAP`, `RELEVANCE_FULL_AT` | `20`, `85` | See [ml-pipeline.md](ml-pipeline.md) |
 
-Create a local environment file in `confidence-speaker`:
+`AUTH_DEV_BYPASS_TOKEN` turns off authentication for one token value. It is for
+tests only and must never be set on a real server.
 
-```env
-VITE_FIREBASE_API_KEY=<your-firebase-api-key>
-VITE_FIREBASE_AUTH_DOMAIN=<your-firebase-auth-domain>
-VITE_FIREBASE_PROJECT_ID=<your-firebase-project-id>
-VITE_FIREBASE_APP_ID=<your-firebase-app-id>
-```
-
-### Backend
-
-Save backend runtime configuration in `confidence-backend/.env` or in a secure secrets store:
-
-```env
-REDIS_URL=redis://localhost:6379/0
-DATABASE_URL=sqlite:///./confidence.db
-ENVIRONMENT=development
-```
-
-## Secrets Management
-
-- Do not commit `.env` files to source control.
-- Use `.gitignore` to exclude local secrets.
-- In production, store credentials in a managed secrets service (AWS Secrets Manager, GCP Secret Manager, or similar).
-
-## Notes on Local Defaults
-
-- SQLite is the local default and needs no setup; `docker compose` and every
-  deployment use PostgreSQL, which the psycopg 3 driver in `requirements.txt`
-  supports out of the box.
-- A `postgres://` URL from a managed provider is rewritten onto
-  `postgresql+psycopg://` at startup, so it can be pasted unedited.
-- `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_RECYCLE` and `DB_CONNECT_TIMEOUT`
-  apply to PostgreSQL only and are per process; SQLite ignores them.
-- Redis is required for asynchronous worker orchestration and should be available at `REDIS_URL`.
-
-## Future Environment Variables
-
-Future production-ready builds may include:
-
-- `SENTRY_DSN` for crash and error reporting
-- `PROMETHEUS_URL` for metrics export
-- `FIREBASE_DATABASE_URL` for Firebase-backed session sync
-- `MODEL_CACHE_PATH` for storing loaded model weights locally
+Never commit a filled-in `.env`.

@@ -88,6 +88,17 @@ def _utcnow() -> datetime.datetime:
 UtcDateTime = DateTime(timezone=True)
 
 
+def as_utc(value):
+    """SQLite drops the UTC offset; PostgreSQL answers in its own timezone.
+
+    Sent without one, a browser reads the time as local and shows the wrong
+    hour, and near midnight the wrong day.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=datetime.timezone.utc)
+    return value.astimezone(datetime.timezone.utc)
+
+
 class SessionData(Base):
     __tablename__ = "sessions"
 

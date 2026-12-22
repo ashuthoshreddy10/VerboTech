@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from auth import AuthenticatedUser, get_current_user
-from db import Cohort, CohortMember, SessionData, get_db
+from db import Cohort, CohortMember, SessionData, as_utc, get_db
 from insights import progress, skill_summary
 from rate_limit import limiter
 from reports import loads
@@ -40,11 +40,6 @@ class CohortCreate(BaseModel):
 class CohortJoin(BaseModel):
     code: str = Field(min_length=4, max_length=20)
     display_name: str = Field(min_length=2, max_length=80)
-
-
-def _aware(value: datetime.datetime) -> datetime.datetime:
-    """SQLite drops the UTC offset on the way back out; PostgreSQL keeps it."""
-    return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
 
 
 def _owned(db: Session, cohort_id: str, uid: str) -> Cohort:
@@ -181,7 +176,7 @@ def dashboard(
     # And only since they joined: practice from before was not done in view of
     # a coordinator, so joining must not reveal it.
     sessions = defaultdict(list)
-    joined = {m.user_id: _aware(m.joined_at) for m in members}
+    joined = {m.user_id: as_utc(m.joined_at) for m in members}
     if members:
         for row in (
             db.query(
@@ -197,7 +192,7 @@ def dashboard(
             .order_by(SessionData.timestamp)
             .all()
         ):
-            if _aware(row.timestamp) >= joined[row.user_id]:
+            if as_utc(row.timestamp) >= joined[row.user_id]:
                 sessions[row.user_id].append(row)
 
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -209,7 +204,7 @@ def dashboard(
         summary = skill_summary([loads(s.skills_json) for s in own])
         for item in summary:
             all_skills[(item["skill"], item["label"])].append(item["score"])
-        last = _aware(own[-1].timestamp) if own else None
+        last = as_utc(own[-1].timestamp) if own else None
         days = (now - last).days if last else None
         status = "not_started" if last is None else ("inactive" if days >= INACTIVE_AFTER_DAYS else "active")
         active += status == "active"

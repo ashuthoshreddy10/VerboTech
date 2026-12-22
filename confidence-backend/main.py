@@ -44,6 +44,7 @@ except ImportError:  # pragma: no cover - python-dotenv is optional
     pass
 
 from db import (  # noqa: E402  (import after load_dotenv so DATABASE_URL applies)
+    as_utc,
     PushSubscription,
     Question,
     SessionData,
@@ -149,7 +150,7 @@ _llm_state = "unchecked"
 
 
 async def _check_llm() -> None:
-    """Prove once, at startup, that answers can actually be judged.
+    """Prove that answers can actually be judged.
 
     Scoring survives without the LLM, which is exactly why its absence needs
     announcing: the only other symptom is that off-topic answers score well.
@@ -174,6 +175,13 @@ async def _check_llm() -> None:
             "The LLM is not answering. Sessions will be scored on delivery only: "
             "nothing will check whether the question was answered."
         )
+
+
+async def _watch_llm() -> None:
+    """Recheck hourly: a hosted model can be retired while this is running."""
+    while True:
+        await _check_llm()
+        await asyncio.sleep(3600)
 
 
 @asynccontextmanager
@@ -216,7 +224,7 @@ async def lifespan(_: FastAPI):
         except Exception:
             logger.exception("Prosody warmup failed; the first session will be slower")
 
-    llm_check = asyncio.create_task(_check_llm())
+    llm_check = asyncio.create_task(_watch_llm())
 
     logger.info("Rate limiting: %s", describe_rate_limiting())
     logger.info("VerboTech API startup complete")
@@ -880,7 +888,7 @@ def get_user_sessions(
             "interviewId": s.interview_id,
             "hasReport": bool(s.report_json),
             "duration": s.duration,
-            "time": s.timestamp.isoformat() if s.timestamp else None,
+            "time": as_utc(s.timestamp).isoformat() if s.timestamp else None,
         }
         for s in sessions
     ]

@@ -326,7 +326,7 @@ a:hover {
 
 /* ---------------- SPEAKING DASHBOARD ---------------- */
 .speaking-page {
-  min-height: 100vh;
+  min-height: calc(100vh - 60px); /* below the navigation bar */
   display: flex;
   align-items: center;
   justify-content: center;
