@@ -4,8 +4,11 @@ import { BrowserRouter } from "react-router-dom";
 import "@fontsource-variable/inter";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { watchForErrors } from "./utils/reportError";
 import "./styles/main.css";
 import "./styles/app.css";
+
+watchForErrors();
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>

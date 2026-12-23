@@ -87,7 +87,12 @@ tool; Alembic is the natural fit and is not yet set up.
 
 ### Option 2: Managed Hosting
 
-- Frontend: deploy `confidence-speaker` on Vercel using `npm run build`
+- Frontend: Vercel. Import the repository, set **Root Directory** to
+  `confidence-speaker`, and add the `VITE_FIREBASE_*` variables plus
+  `VITE_BACKEND_URL`, the public `https://` address of the backend. Add the Vercel
+  address to the backend's `CORS_ALLOW_ORIGINS`. Until a backend answers, the site
+  tells visitors that practice is unavailable. Never put a secret in a `VITE_`
+  variable: those are published inside the site.
 - Backend: deploy `confidence-backend` on Render or Cloud Run with `uvicorn main:app`
 - Workers: deploy as separate worker services using the same `confidence-backend` image
 - Redis: use managed Redis (e.g. AWS ElastiCache, Redis Cloud)
@@ -109,10 +114,42 @@ tool; Alembic is the natural fit and is not yet set up.
 SQLite and PostgreSQL, the frontend lint, tests and build, and a check for known
 vulnerabilities. Make these checks required on `main` in the repository settings.
 
+## Backups
+
+Every backup is read back before it is kept. They hold personal data: keep them
+private, and copy them to a second place, because one on the same disk is lost with it.
+
+**SQLite.** The API makes one a day in `confidence-backend/backups`.
+
+```bash
+python -m jobs.backup                  # make one now
+python -m jobs.backup --list
+python -m jobs.backup --restore FILE   # stop the API first
+```
+
+**PostgreSQL in Docker.** The `backup` service makes one a day in `./backups`.
+
+```bash
+docker compose exec backup sh /ops/pg-backup.sh now
+docker compose stop api worker reminders
+docker compose exec backup sh /ops/pg-backup.sh restore /backups/FILE.dump
+docker compose start api worker reminders
+```
+
+Both restores save the current database first. A managed PostgreSQL has its own
+backups; turn those on instead.
+
+After restoring an older copy, delete again any account removed since it was made.
+
 ## Monitoring
 
 - `GET /health` reports the database, the speech model and the AI model.
-- Set `SENTRY_DSN` for errors.
+- Phone alerts: run `python -m jobs.setup_alerts` once. Each new problem sends one
+  short message naming where it failed, never user data. Browser crashes are included.
+- Set `SENTRY_DSN` for full crash reports.
+- `.github/workflows/uptime.yml` checks the site every hour and GitHub emails you
+  when it fails. Set the repository variable `BACKEND_URL` to include the server.
+  GitHub pauses schedules after 60 days without a commit.
 - Set `LOG_FORMAT=json` for log collection.
 - Queue length and scoring time are not published as metrics yet.
 

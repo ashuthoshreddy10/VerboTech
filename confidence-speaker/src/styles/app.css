@@ -45,6 +45,7 @@ a.link:hover { color: var(--text-primary); }
 .tone-none { color: var(--text-tertiary); }
 
 .notice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: var(--radius-md); border: 1px solid var(--border-strong); background: var(--bg-elevated); font-size: 0.93rem; line-height: 1.55; }
+.server-notice { padding: 10px 20px; text-align: center; font-size: 0.93rem; line-height: 1.5; color: var(--text-primary); background: var(--warning-soft); border-bottom: 1px solid rgba(245, 181, 74, 0.45); }
 .notice svg { flex-shrink: 0; margin-top: 2px; }
 .notice strong { display: block; color: var(--text-primary); }
 .notice.warn { border-color: rgba(245, 181, 74, 0.45); background: var(--warning-soft); }

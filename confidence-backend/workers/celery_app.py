@@ -91,7 +91,9 @@ class _StubCeleryApp:
 
 try:
     from celery import Celery
-    from celery.signals import worker_process_init
+    from celery.signals import after_setup_logger, worker_process_init
+
+    from monitoring import start_monitoring
 
     celery_app = Celery(
         "verbo_workers",
@@ -132,6 +134,11 @@ try:
         redis_socket_timeout=5.0,
         redis_retry_on_timeout=False,
     )
+
+    @after_setup_logger.connect
+    def _watch_for_errors(**_kwargs):
+        # After Celery has built its own logging, which replaces the handlers.
+        start_monitoring()
 
     @worker_process_init.connect
     def _prepare_worker_process(**_kwargs):

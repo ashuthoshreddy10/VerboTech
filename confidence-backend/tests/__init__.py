@@ -6,8 +6,9 @@ tests from calling, and paying for, the live service.
 """
 import os
 
-for _name in ("NVIDIA_LLM_API_KEY", "LLM_API_KEY", "SENTRY_DSN"):
+for _name in ("NVIDIA_LLM_API_KEY", "LLM_API_KEY", "SENTRY_DSN", "ALERT_URL"):
     os.environ[_name] = ""
+os.environ["AUTO_BACKUP"] = "false"
 
 # notifications.py reads its keys once, when first imported, so they must be set
 # before any test module loads. A throwaway keypair, published here on purpose:

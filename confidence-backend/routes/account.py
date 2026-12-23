@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/account", tags=["account"])
 
 # Bump when the privacy notice changes materially; users are asked again.
-CONSENT_VERSION = "2026-12"
+CONSENT_VERSION = "2026-12-23"
 REQUIRE_CONSENT = os.getenv("REQUIRE_CONSENT", "false").lower() == "true"
 
 # Every table holding rows about a person. A new one must be added here, or

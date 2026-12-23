@@ -13,3 +13,5 @@ scratch/
 .env.docker
 docker-compose.override.yml
 *.log
+# Hold real user data.
+backups/

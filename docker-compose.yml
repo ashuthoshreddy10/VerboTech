@@ -20,6 +20,7 @@ x-llm: &llm
   LLM_API_KEY: ${LLM_API_KEY:-}
   LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
   SENTRY_DSN: ${SENTRY_DSN:-}
+  ALERT_URL: ${ALERT_URL:-}
 
 services:
   postgres:
@@ -160,6 +161,8 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-verbotech}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-verbotech}}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: json
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      ALERT_URL: ${ALERT_URL:-}
       TRANSCRIPT_RETENTION_DAYS: ${TRANSCRIPT_RETENTION_DAYS:-365}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
@@ -171,6 +174,27 @@ services:
     depends_on:
       api:
         condition: service_started
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Daily copies in ./backups, outside Docker, so `docker compose down -v` does
+  # not take them too. Copy that folder to another machine as well.
+  backup:
+    image: postgres:16-alpine
+    command: ["sh", "/ops/pg-backup.sh", "loop"]
+    init: true
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-verbotech}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-verbotech}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      ALERT_URL: ${ALERT_URL:-}
+    volumes:
+      - ./ops:/ops:ro
+      - ${BACKUP_PATH:-./backups}:/backups
+    depends_on:
       postgres:
         condition: service_healthy
     restart: unless-stopped
