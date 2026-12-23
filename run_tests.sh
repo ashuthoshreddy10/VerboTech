@@ -26,6 +26,7 @@ for g in 0 1 2 3; do
     # On GitHub, put the failures on the pull request itself.
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
       detail=$(sed -nE '/^(FAIL|ERROR): /,$p' "$logs/$g.log")
+      [ -n "$detail" ] || detail=$(sed -n "/^Fatal Python error/,\$p" "$logs/$g.log" | grep -v "^Extension modules")
       [ -n "$detail" ] || detail=$(tail -n 60 "$logs/$g.log" | tail -c 3500)
       detail="Exit code $code"$'\n'"${detail:0:3500}"
       detail=${detail//'%'/%25}
