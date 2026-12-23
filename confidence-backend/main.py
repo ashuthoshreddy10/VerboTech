@@ -178,10 +178,11 @@ async def _check_llm() -> None:
 
 
 async def _watch_llm() -> None:
-    """Recheck hourly: a hosted model can be retired while this is running."""
+    """Recheck hourly, since a hosted model can be retired while this is running,
+    and every minute while it is down, so a brief outage is not reported for an hour."""
     while True:
         await _check_llm()
-        await asyncio.sleep(3600)
+        await asyncio.sleep(60 if _llm_state == "unavailable" else 3600)
 
 
 @asynccontextmanager

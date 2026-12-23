@@ -92,6 +92,15 @@ def _build_limiter() -> Limiter:
             key_func=_rate_limit_key,
             default_limits=["300/minute"],
             storage_uri=storage_uri,
+            # Redis can also die later. Without this every request then fails,
+            # /health included; with it, counting moves in-process until the
+            # store answers again. The timeouts cover a store that hangs.
+            in_memory_fallback_enabled=True,
+            storage_options=(
+                {"socket_connect_timeout": 1, "socket_timeout": 2}
+                if storage_uri.startswith("redis")
+                else {}
+            ),
         )
         # slowapi/limits connects lazily, so probe now rather than discovering
         # a dead Redis on the first rate-limited request.

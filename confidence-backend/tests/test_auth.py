@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test_auth.db")
 os.environ.setdefault("FIREBASE_PROJECT_ID", "test-project")
 
+from fastapi import Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import main  # noqa: E402
@@ -287,6 +288,48 @@ class TestRateLimiters(unittest.TestCase):
         limiter = ConcurrencyLimiter(max_concurrent=1)
         limiter.release("never-acquired")
         self.assertTrue(limiter.try_acquire("never-acquired"))
+
+
+class TestRateLimitStoreOutage(unittest.TestCase):
+    def test_the_api_survives_redis_dying_and_still_limits(self):
+        from fastapi import FastAPI
+        from limits.storage import MemoryStorage
+        from slowapi import _rate_limit_exceeded_handler
+        from slowapi.errors import RateLimitExceeded
+
+        import rate_limit
+
+        class DyingStore(MemoryStorage):
+            dead = False
+
+            def incr(self, *args, **kwargs):
+                if self.dead:
+                    raise ConnectionError("redis is gone")
+                return super().incr(*args, **kwargs)
+
+            def check(self):
+                return not self.dead
+
+        with patch.object(rate_limit, "_limiter_storage_uri", return_value="async+x://"), patch(
+            "slowapi.extension.storage_from_string", return_value=DyingStore()
+        ):
+            limiter = rate_limit._build_limiter()
+        store = limiter._storage
+        self.assertIsInstance(store, DyingStore)
+
+        app = FastAPI()
+        app.state.limiter = limiter
+        app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+        @app.get("/x")
+        @limiter.limit("2/minute")
+        def x(request: Request):
+            return {}
+
+        client = TestClient(app, raise_server_exceptions=False)
+        self.assertEqual(client.get("/x").status_code, 200)
+        store.dead = True
+        self.assertEqual([client.get("/x").status_code for _ in range(3)], [200, 200, 429])
 
 
 if __name__ == "__main__":
