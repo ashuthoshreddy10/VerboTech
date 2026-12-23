@@ -16,6 +16,8 @@ What the code cannot do for you. Work through it before taking real users.
       `CORS_ALLOW_ORIGINS`, no `AUTH_DEV_BYPASS_TOKEN`.
 - [ ] **Firebase.** Add the live domain, turn on email-enumeration protection, and
       check sign-up, reset and Google sign-in on the live site.
+- [ ] **New reminder keys.** Run `python -m jobs.generate_vapid_keys` for the live
+      server. Never reuse the pair in `tests/__init__.py`: it is public.
 - [ ] **Backups.** Turn them on and restore one once.
 - [ ] **Alerts.** Set `SENTRY_DSN` and watch `/health`, including its `llm` field.
 - [ ] **Scheduled jobs.** Reminders, and `python -m jobs.purge_expired` daily. The

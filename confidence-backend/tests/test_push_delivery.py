@@ -29,12 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test_push_delivery.db")
 os.environ.setdefault("FIREBASE_PROJECT_ID", "test-project")
-# A real keypair so the VAPID signature is genuinely produced and verifiable.
-os.environ.setdefault(
-    "VAPID_PUBLIC_KEY",
-    "BCgTqUUoQ5yBHMoAZc90UYoTXcKyFmpU3YTYwZZMjNgol28M2Zrzb_hzOi_2m78ElEO214HMFsY4GEWFV5QCyK4",
-)
-os.environ.setdefault("VAPID_PRIVATE_KEY", "6UO9I7z9JWGXIZiyUf1Lyi2S-y16-RyNAd-_XIYi-TI")
+# The signing keypair is set in tests/__init__.py.
 
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
