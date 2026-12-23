@@ -153,5 +153,30 @@ class TestAdditiveMigration(unittest.TestCase):
         )
 
 
+class TestStartupCollision(unittest.TestCase):
+    """The API and workers can all create the schema at the same moment."""
+
+    def _run(self, failures):
+        import db
+        from unittest.mock import patch
+        from sqlalchemy.exc import OperationalError
+
+        clash = OperationalError("CREATE TABLE", {}, Exception("already exists"))
+        with patch.object(db.time, "sleep"), patch.object(
+            db.Base.metadata, "create_all", side_effect=[clash] * failures + [None]
+        ) as create:
+            db.init_db()
+        return create.call_count
+
+    def test_a_collision_is_retried(self):
+        self.assertEqual(self._run(1), 2)
+
+    def test_a_broken_database_still_fails(self):
+        from sqlalchemy.exc import OperationalError
+
+        with self.assertRaises(OperationalError):
+            self._run(3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,12 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test_push_delivery.db")
 os.environ.setdefault("FIREBASE_PROJECT_ID", "test-project")
-# A real keypair so the VAPID signature is genuinely produced and verifiable.
-os.environ.setdefault(
-    "VAPID_PUBLIC_KEY",
-    "BCgTqUUoQ5yBHMoAZc90UYoTXcKyFmpU3YTYwZZMjNgol28M2Zrzb_hzOi_2m78ElEO214HMFsY4GEWFV5QCyK4",
-)
-os.environ.setdefault("VAPID_PRIVATE_KEY", "6UO9I7z9JWGXIZiyUf1Lyi2S-y16-RyNAd-_XIYi-TI")
+# The signing keypair is set in tests/__init__.py.
 
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
@@ -134,7 +129,7 @@ class TestPushDelivery(unittest.TestCase):
         self.assertNotIn(b"Test", sent["body"], "payload must not be sent in clear text")
 
     def test_evening_run_sends_to_a_user_whose_streak_is_at_risk(self):
-        yesterday = dt.date.today() - dt.timedelta(days=1)
+        yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
         with session_scope() as db:
             db.add(
                 UserStreak(
@@ -154,7 +149,7 @@ class TestPushDelivery(unittest.TestCase):
 
     def test_second_run_the_same_day_sends_nothing(self):
         """Nobody is nudged twice in one local day."""
-        yesterday = dt.date.today() - dt.timedelta(days=1)
+        yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
         with session_scope() as db:
             db.add(
                 UserStreak(
@@ -182,7 +177,7 @@ class TestPushDelivery(unittest.TestCase):
                     user_id="push-user",
                     current_streak=4,
                     longest_streak=4,
-                    last_practice_date=dt.date.today(),
+                    last_practice_date=dt.datetime.now(dt.timezone.utc).date(),
                     total_sessions=4,
                 )
             )
@@ -195,7 +190,7 @@ class TestPushDelivery(unittest.TestCase):
         self.assertEqual(_PushHandler.received, [])
 
     def test_nothing_is_sent_at_3am(self):
-        yesterday = dt.date.today() - dt.timedelta(days=1)
+        yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
         with session_scope() as db:
             db.add(
                 UserStreak(
@@ -237,7 +232,7 @@ class TestPushDelivery(unittest.TestCase):
         try:
             dead_endpoint = f"http://127.0.0.1:{gone_server.server_address[1]}/dead"
             p256dh, auth = make_browser_subscription_keys()
-            yesterday = dt.date.today() - dt.timedelta(days=1)
+            yesterday = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
             with session_scope() as db:
                 db.query(PushSubscription).delete()
                 db.add(

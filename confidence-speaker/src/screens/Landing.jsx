@@ -1,87 +1,79 @@
-import { motion as Motion } from "framer-motion";
-import { ArrowRight, Activity, ShieldCheck, Zap, LogOut } from "lucide-react";
-import { auth } from "../utils/firebase";
-import { signOut } from "firebase/auth";
+import { Link } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
+import { PublicFooter, PublicNav } from "../components/PublicPage";
+import { SkillMeters } from "../components/ui";
 
-function Landing({ onStart, onViewHistory }) {
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: { 
-      opacity: 1, 
-      transition: { staggerChildren: 0.1, delayChildren: 0.2 } 
-    }
-  };
+const SAMPLE = [
+  { skill: "relevance", score: 91 },
+  { skill: "structure", score: 78 },
+  { skill: "specificity", score: 64 },
+  { skill: "impact", score: 38 },
+];
 
-  const itemVariants = {
-    hidden: { opacity: 0, y: 20 },
-    visible: { opacity: 1, y: 0, transition: { duration: 0.8, ease: [0.16, 1, 0.3, 1] } }
-  };
-
-  const handleSignOut = async () => {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      console.error("Error signing out:", error);
-    }
-  };
-
+export default function Landing() {
   return (
-    <div className="landing-page">
-      {/* GLOW EFFECT */}
-      <div className="hero-glow" />
+    <>
+      <a className="skip-link" href="#main">Skip to content</a>
+      <PublicNav />
+      <main id="main">
+        <section className="hero">
+          <div>
+            <h1>Practise the interview you are about to have</h1>
+            <p className="lead">
+              Add the job post and your resume. VerboTech asks questions about your own experience, follows up on what you say, and shows you
+              exactly what to change.
+            </p>
+            <Link className="btn btn-primary" to="/app" style={{ padding: "16px 26px", fontSize: "1.02rem" }}>
+              Start practising <ArrowRight size={18} />
+            </Link>
+          </div>
+          <div className="sample" role="group" aria-label="Sample report">
+            <p className="small" style={{ marginBottom: 10 }}>Sample report</p>
+            <p style={{ color: "var(--text-primary)", marginBottom: 20 }}>&ldquo;Tell me about a time a project went wrong.&rdquo;</p>
+            <SkillMeters skills={SAMPLE} />
+            <p style={{ marginTop: 20, color: "var(--text-primary)" }}>
+              You explained the delay clearly, then stopped. Finish with what changed: how much time the fix saved, and what you do
+              differently now.
+            </p>
+          </div>
+        </section>
 
-      {/* NAVBAR */}
-      <nav className="navbar">
-        <div className="brand">
-          <Activity size={24} color="var(--text-primary)" />
-          VerboTech
-        </div>
-        <div className="nav-links" style={{ display: "flex", alignItems: "center", gap: "24px" }}>
-          <a href="#" onClick={onViewHistory}>History</a>
-          <button 
-            className="btn btn-secondary" 
-            onClick={handleSignOut} 
-            style={{ padding: "8px 16px", fontSize: "0.85rem", display: "flex", alignItems: "center", gap: "6px", border: "1px solid var(--border-light)", background: "var(--bg-dark)" }}
-          >
-            <LogOut size={14} /> Sign Out
-          </button>
-        </div>
-      </nav>
+        <section className="band">
+          <div>
+            <h2>From job post to better answers in one sitting</h2>
+            <p className="lead">No scheduling and no interviewer to find.</p>
+            <ol className="steps">
+              <li><h3>Tell it the job</h3><p>Role, company, job post and resume. Only the role is required.</p></li>
+              <li><h3>Answer out loud</h3><p>Questions are read to you. Turn on follow-ups and it digs into what you just said.</p></li>
+              <li><h3>Fix one thing</h3><p>See your weakest skill, a stronger version of your own answer, and the next question to practise.</p></li>
+            </ol>
+          </div>
+        </section>
 
-      {/* HERO SECTION */}
-      <main className="hero-section">
-        <Motion.div 
-          className="hero-content"
-          variants={containerVariants}
-          initial="hidden"
-          animate="visible"
-        >
-          <Motion.div variants={itemVariants} className="hero-badge">
-            <Zap size={14} color="var(--success)" />
-            Acoustic AI Engine 2.0 now live
-          </Motion.div>
-          
-          <Motion.h1 variants={itemVariants}>
-            Master Communication with <br />
-            <span style={{ color: "var(--text-secondary)" }}>Clinical Precision.</span>
-          </Motion.h1>
-          
-          <Motion.p variants={itemVariants}>
-            Train your speaking skills against real-world scenarios. Our acoustic ML models dissect your pitch variance, speaking rate, and visual expressiveness to provide absolute ground-truth feedback.
-          </Motion.p>
-          
-          <Motion.div variants={itemVariants} className="hero-ctas">
-            <button className="btn btn-primary" onClick={onStart}>
-              Start Session <ArrowRight size={18} />
-            </button>
-            <button className="btn btn-secondary" onClick={onViewHistory}>
-              View Metrics
-            </button>
-          </Motion.div>
-        </Motion.div>
+        <section className="band">
+          <div>
+            <h2>Feedback you can check</h2>
+            <p className="lead">A score is only useful if you know where it came from.</p>
+            <div className="grid-3" style={{ gap: 28 }}>
+              <div><h3>Off-topic answers score low</h3><p>A confident answer to a different question does not pass. If we could not check relevance, the report says so.</p></div>
+              <div><h3>No invented results</h3><p>Rewritten answers never add a number you did not say. Where a fact is missing, you get a gap to fill.</p></div>
+              <div><h3>Your recording is not kept</h3><p>Audio is scored and discarded. Camera pictures never leave your device. Delete any report, or everything.</p></div>
+            </div>
+          </div>
+        </section>
+
+        <section className="band">
+          <div>
+            <h2>For placement cells and training teams</h2>
+            <p className="lead">
+              Share one code with your batch. See who has not started, who has gone quiet, and which skills need a workshop, then export it to a
+              spreadsheet. Students&rsquo; answers stay private to them.
+            </p>
+            <Link className="btn btn-secondary" to="/cohorts">Set up a group</Link>
+          </div>
+        </section>
       </main>
-    </div>
+      <PublicFooter />
+    </>
   );
 }
-
-export default Landing;

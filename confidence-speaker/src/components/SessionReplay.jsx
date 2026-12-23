@@ -7,8 +7,8 @@ import { Play, Pause, RotateCcw, AudioLines } from "lucide-react";
  * Hearing your own filler words is the moment the score stops being an
  * abstract number, so this is the highest-value part of the feedback screen.
  *
- * The audio is a Blob held in memory by the Feedback screen - nothing was
- * uploaded, and the object URL is revoked on unmount so the recording is not
+ * The audio is a Blob held in memory by the Feedback screen - the
+ * server keeps no copy, and the object URL is revoked on unmount so the recording is not
  * pinned for the life of the document.
  */
 function formatTime(seconds) {
@@ -109,7 +109,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
     <div className="panel" style={{ gridColumn: "1 / -1" }}>
       <div className="panel-header">
         <AudioLines size={18} color="var(--text-secondary)" />
-        <h3>Listen Back</h3>
+        <h2>Listen back</h2>
       </div>
 
       <audio
@@ -141,7 +141,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            background: "var(--accent, #6366f1)",
+            background: "var(--accent)",
             // --accent is white in this theme; white-on-white would hide the icon.
             color: "var(--bg-dark, #000)",
             flexShrink: 0,
@@ -192,7 +192,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
               width: `${Math.min(100, progress)}%`,
               height: "100%",
               borderRadius: "4px",
-              background: "var(--accent, #6366f1)",
+              background: "var(--accent)",
               transition: "width 60ms linear",
             }}
           />
@@ -237,7 +237,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
                   cursor: "pointer",
                   padding: "1px 2px",
                   borderRadius: "3px",
-                  background: isActive ? "var(--accent, #6366f1)" : "transparent",
+                  background: isActive ? "var(--accent)" : "transparent",
                   color: isActive
                     ? "var(--bg-dark, #000)"
                     : unsure
@@ -262,7 +262,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
         {truncated
           ? "This take was long enough that only the first few minutes are replayable. "
           : ""}
-        This recording stays in your browser and is not uploaded or stored.
+        This recording is only in this browser tab. Our server scores the audio and keeps no copy.
       </p>
     </div>
   );

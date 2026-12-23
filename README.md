@@ -7,39 +7,29 @@
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis)
 ![Firebase Auth](https://img.shields.io/badge/Auth-Firebase-FFCA28?logo=firebase)
 
-> VerboTech is an AI interview-coaching platform: record a spoken answer, get a
-> confidence score that actually reflects whether you answered the question,
-> and come back tomorrow because the app remembers you did.
+> Practise the interview you are about to have. Add the job post and your
+> resume, answer out loud, and see exactly what to change.
 
 ## What it does
 
-Record an answer to an interview question (voice-only or with camera) and get:
+- **Interviews about your own experience.** Questions are written from the resume
+  and job post, read aloud, and followed up based on what you say.
+- **A score that checks the content.** If you answer a different question, however
+  smoothly, the score is limited and the report says why.
+- **One thing to fix next**, plus scores for relevance, structure, specific detail,
+  impact, clarity, delivery, flow and word choice.
+- **A stronger version of your answer** that marks missing facts as gaps instead of
+  inventing them.
+- **Progress.** Stored reports, trends against your own baseline, a daily
+  challenge, streaks and reminders.
+- **Groups** for classes and placement cells: a join code, a progress dashboard
+  and CSV export, without exposing anyone's transcripts.
+- **Privacy.** Audio is never saved and camera pictures never leave the device.
+  Users can export or erase everything.
 
-- **A communication score** fused from six independently-measured modalities:
-  vocal prosody (pitch, pace, dynamics), facial behaviour (video mode only),
-  what the words themselves show (fillers, hedging, structure), elaboration,
-  and **content relevance** — an LLM judges whether the transcript actually
-  answers the question asked, and caps the score when it doesn't. A fluent
-  answer to a different question no longer scores well just for being fluent.
-  Any modality that can't be measured is dropped and the rest renormalise,
-  rather than being scored as a penalising zero.
-- **A coaching critique**, produced by the same LLM call that judges
-  relevance, so the score and the feedback text always agree with each other.
-- **A quantified findings panel** — "10 hedges: 'sort of', 'kind of', 'i
-  think'", "on camera 78% of the time", "3.1 semitones of pitch movement" —
-  derived deterministically from the measurements at no extra model cost, so
-  every claim on the report screen names the evidence behind it.
-- **A conversational follow-up**, optionally: the interviewer asks one more
-  question written from what you actually said, and the report shows both
-  rounds with the score as their mean.
-- **A session replay** — the recording plays back with the transcript
-  highlighted in sync, word by word.
-- **A streak and a daily challenge** that persist across devices, tied to your
-  signed-in account rather than to one browser's storage.
-- **A push notification** in the evening if you have a streak at risk of
-  lapsing, and nowhere else.
-- **A trend line against your own baseline** — not just today's score, but
-  whether today beat your average.
+Scores have not yet been validated against human coaches. See the
+[launch checklist](docs/launch-checklist.md) for that and everything else to do
+before going live.
 
 ## Why this exists
 
@@ -107,34 +97,32 @@ confidence-backend/
     vad/                   Silero VAD (ONNX) streaming session
   jobs/                   VAPID key generation, reminder cron job, calibration fitting
   data/questions_seed.json  The practice question bank (68 prompts, 10 categories)
-  tests/                  251 tests: unit, integration, and one real-browser e2e suite
+  routes/                 account (consent, export, erase), practice (interviews, reports), cohorts
+  insights.py             Per-skill scores, weakest skill, next step
+  tests/                  Unit and integration tests, and a live-server stream test
 
 confidence-speaker/
-  src/screens/            Situation (pick a question) -> Speaking (record) ->
-                           FollowUpInterlude (conversational mode) -> Feedback (report)
-  src/screens/History.jsx, ConfidenceTrends.jsx   Session history and baseline trend charts
-  src/components/        SessionReplay, StreakBadge, ReminderToggle
-  src/utils/             useAudioPipeline (capture+WS), useFaceAnalyzer (MediaPipe),
-                          blendshapes.js (52-coefficient wire contract with ml/vision/),
-                          apiClient, storage (server-as-source-of-truth session history)
-  public/sw.js           Service worker for push notifications
+  src/screens/            Landing, Dashboard, InterviewSetup, PracticeFlow, Speaking,
+                          Feedback, History, Trends, Cohorts, Account, Privacy, Terms
+  src/components/         AppShell, ConsentGate, AnswerReport, SessionReplay, shared ui
+  src/utils/              Audio capture and streaming, face measurement, API client
+  public/sw.js            Service worker for reminders
 
+.github/workflows/ci.yml Tests, lint, build and vulnerability checks
 docker-compose.yml       PostgreSQL, Redis, API, Celery worker, reminder job, nginx-served SPA
 ml/README.md             The original ML architecture blueprint this pipeline was built from
 ```
 
 ## Feature status
 
-Everything below is implemented and covered by tests or a real-browser
-verification run — not aspirational. See [`docs/roadmap.md`](docs/roadmap.md)
+See [`docs/roadmap.md`](docs/roadmap.md)
 for what is genuinely still open.
 
 **Security (P0) — done.** Every endpoint that reads/writes user data or spends
 money on an LLM call requires a verified Firebase ID token; a client-supplied
 `user_id` is never trusted for identity. The WebSocket is gated the same way,
 with per-account concurrency limits. Rate limiting is Redis-backed when
-available so limits hold across replicas. Details and what's *still*
-outstanding (RBAC, revocation checks) are in
+available so limits hold across replicas. Details are in
 [`docs/security.md`](docs/security.md).
 
 **Retention (P1) — done.** Server-side streaks and a daily challenge that
@@ -231,18 +219,19 @@ database.
 ### Testing
 
 ```bash
-cd confidence-backend
-python -m unittest discover -s tests -t .
+./run_tests.sh                                # backend, about a minute
+cd confidence-speaker && npm run lint && npm test && npm run build
 ```
 
-251 tests: VAD and ASR behavior, the scoring pipeline, auth, rate limiting,
+The backend suite covers VAD and ASR behavior, the scoring pipeline, auth, rate limiting,
 streaks, push delivery (against a real mock push service with genuine
 VAPID/AES128GCM crypto), the relevance/critique LLM contract, conversational
 follow-up generation, database portability, and the expression-analysis
 modules - including invariance tests (rotating the head must not change what
 an expression measures; register must not change what pitch variability
 measures) and a calibration test that catches a fit which wins on error by
-flattening every score toward the mean. The same command run with
+flattening every score toward the mean. Running
+`python -m unittest discover -s tests -t .` from `confidence-backend` with
 `DATABASE_URL=postgresql+psycopg://...` exercises the identical suite against
 real PostgreSQL — worth doing before any deploy, since SQLite is forgiving in
 ways Postgres is not.
@@ -260,25 +249,9 @@ ways Postgres is not.
 - [Setup & Onboarding](docs/setup.md) — full local dev walkthrough
 - [Environment Variables](docs/environment.md) — every `.env` key, what it does, its default
 - [Security](docs/security.md) — auth model, rate limiting, what's still outstanding
+- [Launch Checklist](docs/launch-checklist.md) — what is left before real users
 - [Roadmap](docs/roadmap.md) — what's shipped vs. genuinely still open
 - [Contributing](docs/contributing.md)
 
 Start with `docs/architecture.md` for the full picture; `docs/README.md` is
 the documentation hub if you want the complete index.
-
-## What's next
-
-PostgreSQL migration, P0/P1, and most of expression analysis are done.
-Genuinely open items:
-
-- **Persist per-modality signals with each scored session.** This is the
-  single highest-leverage next step: it unblocks learned *weights* (not just
-  score calibration), and the feedback ratings already being collected only
-  become useful for that once the signals behind them are recoverable.
-- A demographic fairness evaluation harness for the facial and vocal
-  modalities — needs real stratified recordings collected first, not more
-  code. See [Expression Analysis](docs/expression-analysis.md#9-delivery-plan).
-- A real migration tool (Alembic) for destructive schema changes — the
-  current additive path only ever adds columns, by design.
-- Managed Redis for production (currently self-hosted in the compose stack).
-- Team analytics, RBAC for admin routes, and the other Phase 3/4 roadmap items.

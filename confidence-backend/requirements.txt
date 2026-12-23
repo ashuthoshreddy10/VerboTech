@@ -14,12 +14,12 @@ slowapi==0.1.10
 pywebpush==2.5.0
 
 # --- Web layer ---------------------------------------------------------------
-fastapi==0.135.1
-starlette==0.52.1
+fastapi==0.168.4
+starlette==1.11.2
 uvicorn[standard]==0.41.0
 pydantic==2.12.5
-python-multipart==0.0.22
-python-dotenv==1.1.1
+python-multipart==0.0.37
+python-dotenv==1.2.4
 websockets==17.0.1
 
 # --- Persistence -------------------------------------------------------------
@@ -49,9 +49,15 @@ soundfile==0.13.1
 soxr==1.0.0
 numba==0.64.0
 audioread==3.1.0
+# Stops worker processes racing on numba's shared cache (ml/audio/prosody.py).
+filelock==4.7.0
 
 # --- Classical model artefacts (train.py / confidence_model.joblib) ----------
 scikit-learn==1.8.0
 joblib==1.5.3
 
-requests==2.32.5
+requests==2.34.2
+
+# --- Resume parsing & error tracking -----------------------------------------
+pypdf==7.4.2
+sentry-sdk==3.1.0

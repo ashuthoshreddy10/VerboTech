@@ -12,11 +12,21 @@ Security is critical for a platform that processes voice, video, and personalize
 
 ## Data Privacy
 
-VerboTech handles sensitive session-level metadata and telemetry. Protect user data by:
+| Data | Where it goes | How long |
+|---|---|---|
+| Audio | Streamed for scoring, held in memory or the queue | At most about an hour. Never saved |
+| Camera pictures | Never leave the browser | - |
+| Transcripts and reports | Database | `TRANSCRIPT_RETENTION_DAYS`, 365 by default |
+| Scores | Database | Until the user deletes them |
+| Resume and job post | One AI request | Not stored. The questions written from them are |
 
-- storing only derived analytics in production databases
-- minimizing raw biometric artifact retention
-- applying strict access controls to any stored recordings
+- With `REQUIRE_CONSENT=true` the server refuses audio until the user accepts the
+  current notice and confirms they are 18 or over.
+- Users can export or erase everything from the Account page.
+- A group coordinator sees scores and skill averages since the member joined,
+  never transcripts, and only scores the server calculated.
+- Text from users is passed to the AI inside marked blocks and treated as data. A
+  rewritten answer containing a number the user never said is rejected.
 
 ## API Security
 
@@ -41,6 +51,7 @@ unverified ones.
 | `POST /api/feedback` | Auth required; 30/min |
 | `POST /api/ai-feedback` | Auth required; 15/min (each call costs an LLM request) |
 | `POST /api/follow-up` | Auth required; 10/min (each call costs an LLM request) |
+| Everything else under `/api` | Auth required; limits in [api.md](api.md) |
 | `WS /ws/stream/{id}` | First message must be a `hello` carrying `id_token`; 3 concurrent sockets per account; 6 scored sessions per minute |
 
 **Nothing in a request is trusted as identity.** A `user_id` in a POST body, a
@@ -58,11 +69,8 @@ closed with code `4401`; one that exceeds the per-account concurrency cap with
 ### Rate limiting (implemented)
 
 `rate_limit.py` keys HTTP limits by authenticated uid where available and by
-client IP otherwise, so limits cannot be dodged by never authenticating. The
-in-process store is correct for a single backend instance; **once this runs
-behind more than one process or replica, back slowapi with Redis**
-(`Limiter(storage_uri="redis://...")`) or the limits become per-process
-instead of per-account.
+client IP otherwise, so limits cannot be dodged by never authenticating. Counters
+live in Redis when `REDIS_URL` is set, so they hold across replicas.
 
 ### The development bypass token
 
@@ -83,10 +91,8 @@ If that line appears in production logs, treat it as an incident.
 
 ### Still outstanding
 
-- Role-based access control for admin and analytics routes.
-- Redis-backed rate limiting once more than one replica runs.
-- Revocation checks (a token stays valid for up to an hour after a user is
-  disabled; the Admin SDK's `check_revoked` would close that window).
+- Revocation checks: a token stays valid for up to an hour after a user is
+  disabled. The Admin SDK's `check_revoked` would close that window.
 
 ## Worker and Queue Security
 
@@ -102,8 +108,7 @@ If that line appears in production logs, treat it as an incident.
 
 ## Dependency Security
 
-- Periodically audit Python dependencies with `pip-audit`.
-- Periodically audit Node dependencies with `npm audit`.
+- CI runs `pip-audit` and `npm audit` on every pull request.
 - Keep `requirements.txt` and `package.json` dependencies up to date.
 
 ## Secure Deployment Recommendations

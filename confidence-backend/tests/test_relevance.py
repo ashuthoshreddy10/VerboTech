@@ -248,7 +248,7 @@ class TestRelevanceAffectsScore(unittest.TestCase):
         self.assertTrue(result["valid"])
         self.assertLessEqual(
             result["communication_score"],
-            60,
+            30,
             "a fluent answer to a different question must not score well",
         )
         self.assertEqual(result["score_capped_by"], "off_topic")
@@ -280,6 +280,12 @@ class TestRelevanceAffectsScore(unittest.TestCase):
         result = self._score(ON_TOPIC_SPECIFIC, QUESTION, 55.0, "rel-vague")
         self.assertEqual(result["score_capped_by"], "partially_off_topic")
         self.assertLessEqual(result["communication_score"], 75)
+
+    def test_the_ceiling_rises_without_jumps(self):
+        ceilings = [tasks.relevance_ceiling(r) for r in range(0, 101)]
+        self.assertEqual((ceilings[0], ceilings[100]), (20.0, 100.0))
+        steps = [b - a for a, b in zip(ceilings, ceilings[1:])]
+        self.assertTrue(all(0 <= step < 1.5 for step in steps))
 
     def test_unavailable_judge_never_penalises_the_user(self):
         """An LLM outage must not look like a bad answer.

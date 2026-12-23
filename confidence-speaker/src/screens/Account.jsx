@@ -1,0 +1,117 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { deleteUser, sendEmailVerification, signOut } from "firebase/auth";
+import { Download, LogOut } from "lucide-react";
+
+import { ReminderToggle } from "../components/ReminderToggle";
+import { Notice } from "../components/ui";
+import { api } from "../utils/apiClient";
+import { downloadFile } from "../utils/csv";
+import { auth } from "../utils/firebase";
+import { unsubscribeFromPush } from "../utils/pushNotifications";
+import { clearLocalData } from "../utils/storage";
+
+export default function Account() {
+  const user = auth.currentUser;
+  const [message, setMessage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState("");
+
+  const run = async (action) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      setMessage(await action());
+    } catch (err) {
+      setMessage({ kind: "bad", text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verify = () =>
+    run(async () => {
+      try {
+        await sendEmailVerification(user);
+      } catch {
+        throw new Error("The email could not be sent. Wait a few minutes and try again.");
+      }
+      return { kind: "good", text: `Verification email sent to ${user.email}.` };
+    });
+
+  const download = () =>
+    run(async () => {
+      const data = await api("/api/account/export");
+      downloadFile("verbotech-my-data.json", JSON.stringify(data, null, 2), "application/json");
+      return { kind: "good", text: "Your data has been downloaded." };
+    });
+
+  const erase = () =>
+    run(async () => {
+      // This browser's subscription is dropped first, while it still can be.
+      await unsubscribeFromPush().catch(() => {});
+      await api("/api/account", { method: "DELETE" });
+      clearLocalData();
+      try {
+        await deleteUser(user);
+      } catch (err) {
+        // Firebase insists on a recent sign-in for this one step.
+        console.warn("Sign-in record not removed:", err?.code);
+        setConfirm("");
+        return {
+          kind: "warn",
+          text: "All your practice data has been deleted, but your sign-in still exists. To remove it too, sign out, sign in again, and repeat this step.",
+        };
+      }
+      return null;
+    });
+
+  return (
+    <div className="page narrow">
+      <div className="page-head">
+        <div>
+          <h1>Account</h1>
+          <p>{user?.email || user?.displayName || "Signed in"}</p>
+        </div>
+        <button className="btn btn-secondary" onClick={() => signOut(auth)}><LogOut size={16} /> Sign out</button>
+      </div>
+
+      <div className="stack">
+        {message && <Notice kind={message.kind} role="status">{message.text}</Notice>}
+
+        {user?.email && !user.emailVerified && (
+          <section className="panel">
+            <h2>Verify your email</h2>
+            <p style={{ marginBottom: 14 }}>So you can always reset your password.</p>
+            <button className="btn btn-secondary" onClick={verify} disabled={busy}>Send verification email</button>
+          </section>
+        )}
+
+        <ReminderToggle />
+
+        <section className="panel">
+          <h2>Your data</h2>
+          <p style={{ marginBottom: 14 }}>
+            Everything we hold about you, as one file: transcripts, scores, interviews and settings. The{" "}
+            <Link className="link" to="/privacy">privacy notice</Link> explains how each is used.
+          </p>
+          <button className="btn btn-secondary" onClick={download} disabled={busy}><Download size={16} /> Download my data</button>
+        </section>
+
+        <section className="panel">
+          <h2>Delete account</h2>
+          <p style={{ marginBottom: 14 }}>
+            Permanently removes your transcripts, scores, interviews, streak and any groups you run. This cannot be undone.
+          </p>
+          <div className="field" style={{ maxWidth: 320, marginBottom: 14 }}>
+            <label htmlFor="confirm">Type DELETE to confirm</label>
+            <input id="confirm" className="input" autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+          </div>
+          <button className="btn btn-danger" disabled={confirm.trim() !== "DELETE" || busy} onClick={erase}>
+            {busy ? "Working…" : "Delete my account"}
+          </button>
+        </section>
+      </div>
+    </div>
+  );
+}

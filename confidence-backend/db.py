@@ -7,6 +7,7 @@ the ML singletons and the ASGI app object) is avoided entirely.
 import datetime
 import logging
 import os
+import time
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -18,10 +19,13 @@ from sqlalchemy import (
     Float,
     Integer,
     String,
+    Text,
+    UniqueConstraint,
     create_engine,
     inspect,
     text,
 )
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -86,6 +90,17 @@ def _utcnow() -> datetime.datetime:
 UtcDateTime = DateTime(timezone=True)
 
 
+def as_utc(value):
+    """SQLite drops the UTC offset; PostgreSQL answers in its own timezone.
+
+    Sent without one, a browser reads the time as local and shows the wrong
+    hour, and near midnight the wrong day.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=datetime.timezone.utc)
+    return value.astimezone(datetime.timezone.utc)
+
+
 class SessionData(Base):
     __tablename__ = "sessions"
 
@@ -105,6 +120,70 @@ class SessionData(Base):
     confidence_score = Column(Float)
     delta_score = Column(Float, default=0.0)
     timestamp = Column(UtcDateTime, default=_utcnow, index=True)
+
+    # Written by the scorer. "client" rows come from the legacy REST endpoint,
+    # whose score is whatever the browser claims, so anything shown to a third
+    # party (cohort dashboards) must filter on source == "server".
+    source = Column(String, default="client")
+    interview_id = Column(String, index=True)
+    relevance_score = Column(Float)
+    transcript = Column(Text)
+    # Per-skill scores and the full report, JSON encoded. Keeping the signals
+    # next to the score is what makes fitting modality weights possible later.
+    skills_json = Column(Text)
+    report_json = Column(Text)
+
+
+class InterviewPlan(Base):
+    """A generated mock interview.
+
+    The resume and job description it was written from are deliberately NOT
+    stored: they are used for one model call and discarded.
+    """
+
+    __tablename__ = "interview_plans"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(String, index=True, nullable=False)
+    title = Column(String, nullable=False)
+    role = Column(String)
+    company = Column(String)
+    questions_json = Column(Text, nullable=False)
+    tailored = Column(Boolean, default=False)
+    created_at = Column(UtcDateTime, default=_utcnow, index=True)
+
+
+class UserConsent(Base):
+    """Which version of the privacy notice a user accepted, and when."""
+
+    __tablename__ = "user_consents"
+
+    user_id = Column(String, primary_key=True)
+    version = Column(String, nullable=False)
+    accepted_at = Column(UtcDateTime, default=_utcnow)
+
+
+class Cohort(Base):
+    """A class, batch or team whose coordinator can see practice progress."""
+
+    __tablename__ = "cohorts"
+
+    id = Column(String, primary_key=True)
+    name = Column(String, nullable=False)
+    owner_id = Column(String, index=True, nullable=False)
+    join_code = Column(String, unique=True, index=True, nullable=False)
+    created_at = Column(UtcDateTime, default=_utcnow)
+
+
+class CohortMember(Base):
+    __tablename__ = "cohort_members"
+    __table_args__ = (UniqueConstraint("cohort_id", "user_id", name="uq_cohort_member"),)
+
+    id = Column(Integer, primary_key=True)
+    cohort_id = Column(String, index=True, nullable=False)
+    user_id = Column(String, index=True, nullable=False)
+    display_name = Column(String, nullable=False)
+    joined_at = Column(UtcDateTime, default=_utcnow)
 
 
 class UserBaseline(Base):
@@ -203,6 +282,12 @@ _SESSION_ADDED_COLUMNS = {
     "scenario_title": "VARCHAR DEFAULT 'Unknown Scenario'",
     "mode": "VARCHAR DEFAULT 'video'",
     "delta_score": "FLOAT DEFAULT 0.0",
+    "source": "VARCHAR DEFAULT 'client'",
+    "interview_id": "VARCHAR",
+    "relevance_score": "FLOAT",
+    "transcript": "TEXT",
+    "skills_json": "TEXT",
+    "report_json": "TEXT",
 }
 
 
@@ -313,10 +398,23 @@ def seed_questions(path: str = QUESTIONS_SEED_PATH) -> int:
 
 
 def init_db() -> None:
-    """Create tables and apply additive migrations. Safe to call repeatedly."""
-    Base.metadata.create_all(bind=engine)
-    run_safe_migrations()
-    seed_questions()
+    """Create tables and apply additive migrations. Safe to call repeatedly.
+
+    The API and each worker all call this as they start. On an empty database
+    two of them can try to create the same table, and one is refused; by the
+    next attempt the other has finished.
+    """
+    for attempts_left in (2, 1, 0):
+        try:
+            Base.metadata.create_all(bind=engine)
+            run_safe_migrations()
+            seed_questions()
+            break
+        except SQLAlchemyError:
+            if not attempts_left:
+                raise
+            logger.info("Database setup collided with another process; retrying")
+            time.sleep(1)
     logger.info("Database ready at %s", _redact(DATABASE_URL))
 
 

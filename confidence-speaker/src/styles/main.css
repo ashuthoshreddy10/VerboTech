@@ -1,35 +1,41 @@
 /* ---------------- RESET & FONTS ---------------- */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 /* ---------------- THEME ---------------- */
 :root {
-  --bg-dark: #000000;
-  --bg-surface: #0a0a0a;
-  --bg-elevated: #111111;
-  --bg-raised: #1a1a1a;
-  --text-primary: #ffffff;
-  --text-secondary: #888888;
-  --text-tertiary: #666666;
-  --border-light: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.2);
-  --accent: #ffffff;
-  --accent-secondary: #111111;
-  --success: #1dd1a1;
+  color-scheme: dark;
+  --bg-dark: #0b0e14;
+  --bg-surface: #11151d;
+  --bg-elevated: #171c26;
+  --bg-raised: #212836;
+  --bg-black: #07090d;
+  --surface: var(--bg-surface);
+  --text-primary: #f2f4f8;
+  /* Both pass WCAG AA (4.5:1) on every background above. */
+  --text-secondary: #b3bccb;
+  --text-tertiary: #98a2b5;
+  --border-light: rgba(214, 226, 255, 0.12);
+  --border-strong: rgba(214, 226, 255, 0.26);
+  --accent: #8ab4ff;
+  --accent-soft: rgba(138, 180, 255, 0.13);
+  --success: #45d6a4;
+  --success-soft: rgba(69, 214, 164, 0.12);
   /* Streak / attention colour. Distinct from --danger: a lapsing streak is
      a nudge, not an error. */
-  --warning: #f5a623;
-  --danger: #ff6b6b;
-  --glow: rgba(255, 255, 255, 0.05);
-  
+  --warning: #f5b54a;
+  --warning-soft: rgba(245, 181, 74, 0.11);
+  --danger: #ff8080;
+  --danger-soft: rgba(255, 128, 128, 0.11);
+  --glow: var(--accent-soft);
+
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 16px;
@@ -93,14 +99,16 @@ a:hover {
 }
 
 .btn-primary {
-  background: var(--text-primary);
-  color: var(--bg-dark);
-  border: 1px solid var(--text-primary);
+  background: var(--accent);
+  color: #08111f;
+  border: 1px solid var(--accent);
+  font-weight: 600;
 }
 
 .btn-primary:hover {
-  background: transparent;
-  color: var(--text-primary);
+  background: #a9c8ff;
+  border-color: #a9c8ff;
+  color: #08111f;
 }
 
 .btn-secondary {
@@ -316,234 +324,9 @@ a:hover {
   height: 18px;
 }
 
-/* ---------------- NAVBAR ---------------- */
-.navbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 24px 48px;
-  width: 100%;
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 100;
-}
-
-.navbar .brand {
-  font-size: 1.25rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: -0.05em;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.nav-links {
-  display: flex;
-  gap: 32px;
-  align-items: center;
-}
-
-.nav-links a {
-  font-size: 0.9rem;
-  font-weight: 500;
-}
-
-/* ---------------- LANDING HERO ---------------- */
-.landing-page {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  overflow: hidden;
-}
-
-.hero-section {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 120px 24px;
-  position: relative;
-  z-index: 10;
-}
-
-.hero-glow {
-  position: absolute;
-  top: -20%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 800px;
-  height: 800px;
-  background: radial-gradient(circle, rgba(255,255,255,0.05) 0%, transparent 60%);
-  z-index: 1;
-  pointer-events: none;
-}
-
-.hero-content {
-  max-width: 860px;
-  text-align: center;
-  position: relative;
-  z-index: 10;
-}
-
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-light);
-  border-radius: 99px;
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  margin-bottom: 24px;
-}
-
-.hero-content h1 {
-  font-size: clamp(3rem, 6vw, 5rem);
-  line-height: 1.05;
-  margin-bottom: 24px;
-}
-
-.hero-content p {
-  font-size: clamp(1.1rem, 2vw, 1.4rem);
-  color: var(--text-secondary);
-  max-width: 600px;
-  margin: 0 auto 40px;
-}
-
-.hero-ctas {
-  display: flex;
-  gap: 16px;
-  justify-content: center;
-  align-items: center;
-}
-
-/* ---------------- SITUATION SCENARIOS ---------------- */
-.situation-page {
-  min-height: 100vh;
-  padding: 120px 24px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  background: radial-gradient(circle at top, var(--bg-elevated) 0%, var(--bg-dark) 40%);
-}
-
-.situation-header {
-  text-align: center;
-  margin-bottom: 48px;
-  max-width: 600px;
-}
-
-.situation-header h1 {
-  font-size: 2.5rem;
-  margin-bottom: 16px;
-}
-
-.scenario-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 20px;
-  width: 100%;
-  max-width: 1000px;
-}
-
-.scenario-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  padding: 24px;
-  cursor: pointer;
-  transition: var(--transition);
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  position: relative;
-  overflow: hidden;
-}
-
-.scenario-card:hover {
-  background: var(--bg-elevated);
-  border-color: var(--border-strong);
-  transform: translateY(-2px);
-}
-
-.scenario-card.active {
-  border-color: var(--text-primary);
-  background: var(--bg-elevated);
-}
-
-.scenario-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  background: var(--bg-raised);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 20px;
-  color: var(--text-primary);
-}
-
-.scenario-card h3 {
-  font-size: 1.1rem;
-  margin-bottom: 8px;
-}
-
-.scenario-card p {
-  font-size: 0.9rem;
-  flex-grow: 1;
-  margin-bottom: 20px;
-}
-
-.scenario-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.8rem;
-  color: var(--text-tertiary);
-  border-top: 1px solid var(--border-light);
-  padding-top: 16px;
-}
-
-.scenario-meta span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.countdown-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0,0,0,0.8);
-  backdrop-filter: blur(8px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.countdown-number {
-  font-size: 8rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  line-height: 1;
-  text-shadow: 0 0 40px rgba(255,255,255,0.2);
-}
-
-.countdown-text {
-  font-size: 1.25rem;
-  color: var(--text-secondary);
-  margin-top: 24px;
-}
-
 /* ---------------- SPEAKING DASHBOARD ---------------- */
 .speaking-page {
-  min-height: 100vh;
+  min-height: calc(100vh - 60px); /* below the navigation bar */
   display: flex;
   align-items: center;
   justify-content: center;

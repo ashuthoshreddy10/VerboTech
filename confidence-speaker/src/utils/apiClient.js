@@ -37,6 +37,32 @@ export async function authorizedFetch(path, options = {}) {
 }
 
 /**
+ * JSON request that returns the parsed body, or throws an Error whose message
+ * is fit to show the user.
+ */
+export async function api(path, { method = "GET", body } = {}) {
+  let res;
+  try {
+    res = await authorizedFetch(path, {
+      method,
+      ...(body !== undefined && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    });
+  } catch (err) {
+    console.warn(`${method} ${path} failed`, err);
+    throw new Error("The server could not be reached. Check your connection and try again.", { cause: err });
+  }
+  if (res.ok) return res.json();
+  if (res.status === 429) throw new Error("That was a lot of requests. Wait a minute and try again.");
+  const detail = (await res.json().catch(() => null))?.detail;
+  throw new Error(
+    typeof detail === "string" ? detail : `Something went wrong (${res.status}). Please try again.`
+  );
+}
+
+/**
  * The browser's UTC offset in minutes, in the sign convention the server
  * expects (positive east of Greenwich).
  *

@@ -1,61 +1,47 @@
-/** The opening question plus one follow-up. */
-export const MAX_INTERVIEW_ROUNDS = 2;
-
 /**
- * Whether the interview should continue after this round.
+ * The order of an interview, as pure functions over the answers so far.
  *
- * A round with no usable speech ends it: there is nothing for the interviewer
- * to follow up on, and asking anyway would spend a model call to produce a
- * generic prompt.
+ * `rounds` holds every answer given, follow-ups included. `questions` is the
+ * planned list: one entry for a library question, several for a mock interview.
  */
-export function shouldAskFollowUp(rounds, conversational) {
-  if (!conversational) return false;
-  if (rounds.length >= MAX_INTERVIEW_ROUNDS) return false;
-  const last = rounds[rounds.length - 1];
-  return Boolean(last?.valid && last?.transcript && last.transcript.trim().length > 0);
+
+/** The next planned question, ignoring follow-ups. */
+export function nextPlanned(rounds, questions) {
+  const asked = rounds.filter((r) => !r.isFollowUp).length;
+  return asked < questions.length
+    ? { kind: "question", question: questions[asked] }
+    : { kind: "done" };
 }
 
 /**
- * Collapse the rounds of an interview into the single result the report reads.
+ * What happens after the latest answer.
  *
- * A one-round session is returned untouched, so nothing about the existing
- * single-question flow changes. For a real conversation the headline score is
- * the mean of the rounds that were actually scored - a strong opening answer
- * should not carry a follow-up the candidate fumbled, and vice versa. The
- * per-round scores travel alongside it so the mean is always decomposable in
- * the report rather than being a number the user cannot account for.
- *
- * Rounds the backend rejected for lack of speech are excluded from the mean
- * rather than counted as zero, matching how the baseline treats them.
+ * Each planned question gets at most one follow-up, and only when there is
+ * something to follow up on: asking after silence would spend a model call on
+ * a generic prompt.
  */
-export function buildInterviewResult(rounds) {
-  if (!rounds || rounds.length === 0) return null;
-  if (rounds.length === 1) return rounds[0];
+export function nextStep(rounds, { questions, conversational }) {
+  const last = rounds[rounds.length - 1];
+  const probeable = Boolean(last?.valid && last.transcript?.trim());
+  if (conversational && probeable && !last.isFollowUp) return { kind: "follow-up" };
+  return nextPlanned(rounds, questions);
+}
 
-  const scored = rounds.filter(
-    (r) => r?.valid && typeof r.communication_score === "number"
-  );
+const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
 
-  // The final round carries the state the report needs as-is: the streak the
-  // server awarded, the replay of the take still in memory, and the telemetry
-  // of the answer the user just gave.
-  const base = rounds[rounds.length - 1];
-  if (scored.length === 0) {
-    return { ...base, rounds, isConversation: true };
-  }
-
-  const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
-  const meanScore = Math.round(mean(scored.map((r) => r.communication_score)));
-  const deltas = scored
-    .map((r) => r.deltaConfidenceVsCasual)
-    .filter((d) => typeof d === "number");
-
+/**
+ * The headline for a set of answers.
+ *
+ * Answers without usable speech are left out of the average rather than
+ * counted as zero, matching how the server treats them.
+ */
+export function summarise(rounds) {
+  const scored = rounds.filter((r) => r.valid && typeof r.score === "number");
+  const deltas = scored.map((r) => r.delta).filter((d) => typeof d === "number");
   return {
-    ...base,
-    communication_score: meanScore,
-    avgConfidence: meanScore,
-    deltaConfidenceVsCasual: deltas.length ? mean(deltas) : base.deltaConfidenceVsCasual,
-    rounds,
-    isConversation: true,
+    score: scored.length ? Math.round(mean(scored.map((r) => r.score))) : null,
+    delta: deltas.length ? mean(deltas) : null,
+    scored: scored.length,
+    total: rounds.length,
   };
 }

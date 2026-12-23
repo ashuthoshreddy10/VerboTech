@@ -1,159 +1,58 @@
-import { Routes, Route } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { Link, Route, Routes } from "react-router-dom";
 
 import Landing from "./screens/Landing";
-import Situation from "./screens/Situation";
-import Speaking from "./screens/Speaking";
-import FollowUpInterlude from "./screens/FollowUpInterlude";
-import Feedback from "./screens/Feedback";
-import History from "./screens/History";
-import ConfidenceTrends from "./screens/ConfidenceTrends";
-import Login from "./screens/Login";
+import { Loading } from "./components/ui";
 
-import AuthGate from "./utils/AuthGate";
-import { buildInterviewResult, shouldAskFollowUp } from "./utils/interview";
-import { useCallback, useState } from "react";
-import { useNavigate } from "react-router-dom";
+// Loaded on demand, so a first visit does not download Firebase, the charts
+// and the camera code just to read the landing page.
+const Privacy = lazy(() => import("./screens/Privacy"));
+const Terms = lazy(() => import("./screens/Terms"));
+const Login = lazy(() => import("./screens/Login"));
+const AuthGate = lazy(() => import("./utils/AuthGate"));
+const Dashboard = lazy(() => import("./screens/Dashboard"));
+const PracticeFlow = lazy(() => import("./screens/PracticeFlow"));
+const History = lazy(() => import("./screens/History"));
+const ConfidenceTrends = lazy(() => import("./screens/ConfidenceTrends"));
+const ReportPage = lazy(() => import("./screens/ReportPage"));
+const Cohorts = lazy(() => import("./screens/Cohorts"));
+const CohortDashboard = lazy(() => import("./screens/CohortDashboard"));
+const Account = lazy(() => import("./screens/Account"));
 
-function HomeFlow() {
-  const [screen, setScreen] = useState("landing");
-  const [result, setResult] = useState(null);
-  const [situation, setSituation] = useState(null);
-  // Every answer given in the current interview. A single-question session
-  // ends with one entry; conversational mode adds the follow-up round.
-  const [rounds, setRounds] = useState([]);
-  const navigate = useNavigate();
-
-  const startOver = useCallback(() => {
-    setRounds([]);
-    setResult(null);
-    setScreen("situation");
-  }, []);
-
-  const endInterview = useCallback((allRounds) => {
-    setResult(buildInterviewResult(allRounds));
-    setScreen("feedback");
-  }, []);
-
-  const handleRoundFinished = useCallback(
-    (data) => {
-      const allRounds = [...rounds, data];
-      setRounds(allRounds);
-      if (shouldAskFollowUp(allRounds, situation?.conversational)) {
-        setScreen("interlude");
-      } else {
-        endInterview(allRounds);
-      }
-    },
-    [rounds, situation, endInterview]
-  );
-
-  const handleFollowUpQuestion = useCallback((question) => {
-    // The follow-up inherits the scenario's settings and replaces only the
-    // prompt, so the next round records under the same mode and duration.
-    setSituation((current) => ({
-      ...current,
-      text: question,
-      isFollowUp: true,
-    }));
-    setScreen("speaking");
-  }, []);
-
-  const skipFollowUp = useCallback(() => endInterview(rounds), [endInterview, rounds]);
-
-  if (screen === "landing") {
-    return (
-      <Landing
-        onStart={() => startOver()}
-        onViewHistory={() => navigate("/history")}
-      />
-    );
-  }
-
-  if (screen === "situation") {
-    return (
-      <Situation
-        onCountdownComplete={(selected) => {
-          setSituation(selected);
-          setRounds([]);
-          setScreen("speaking");
-        }}
-      />
-    );
-  }
-
-  if (screen === "speaking") {
-    return (
-      <Speaking
-        // Remounts for the follow-up round, so the timer, the capture
-        // pipeline and the finalize guard all start clean.
-        key={`round-${rounds.length}`}
-        situation={situation}
-        roundNumber={rounds.length + 1}
-        onFinish={handleRoundFinished}
-      />
-    );
-  }
-
-  if (screen === "interlude") {
-    return (
-      <FollowUpInterlude
-        round={rounds[rounds.length - 1]}
-        situation={situation}
-        onQuestion={handleFollowUpQuestion}
-        onSkip={skipFollowUp}
-      />
-    );
-  }
-
-  if (screen === "feedback") {
-    return (
-      <Feedback
-        result={result}
-        situation={situation}
-        onRetry={startOver}
-        onViewHistory={() => navigate("/history")}
-      />
-    );
-  }
-
-  return null;
-}
-
-function App() {
+function NotFound() {
   return (
-    <Routes>
-      {/* 🔐 LOGIN PAGE */}
-      <Route path="/login" element={<Login />} />
-
-      {/* 🔒 PROTECTED APP */}
-      <Route
-        path="/"
-        element={
-          <AuthGate>
-            <HomeFlow />
-          </AuthGate>
-        }
-      />
-
-      <Route
-        path="/history"
-        element={
-          <AuthGate>
-            <History />
-          </AuthGate>
-        }
-      />
-
-      <Route
-        path="/trends"
-        element={
-          <AuthGate>
-            <ConfidenceTrends />
-          </AuthGate>
-        }
-      />
-    </Routes>
+    <main className="center-screen">
+      <div>
+        <h1 style={{ fontSize: "1.6rem", marginBottom: 10 }}>There is no page here</h1>
+        <Link className="btn btn-primary" to="/">Go to the home page</Link>
+      </div>
+    </main>
   );
 }
 
-export default App;
+export default function App() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/privacy" element={<Privacy />} />
+        <Route path="/terms" element={<Terms />} />
+        <Route path="/login" element={<Login />} />
+
+        <Route element={<AuthGate />}>
+          <Route path="/app" element={<Dashboard />} />
+          <Route path="/practice" element={<PracticeFlow key="library" setup="library" />} />
+          <Route path="/interview/new" element={<PracticeFlow key="tailored" setup="tailored" />} />
+          <Route path="/history" element={<History />} />
+          <Route path="/trends" element={<ConfidenceTrends />} />
+          <Route path="/report/:id" element={<ReportPage />} />
+          <Route path="/cohorts" element={<Cohorts />} />
+          <Route path="/cohorts/:id" element={<CohortDashboard />} />
+          <Route path="/account" element={<Account />} />
+        </Route>
+
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </Suspense>
+  );
+}

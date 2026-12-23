@@ -220,6 +220,33 @@ def _assess_answer(
         return None
 
 
+def relevance_ceiling(relevance: float) -> float:
+    """The best total score an answer this relevant can get.
+
+    A slope rather than steps: with fixed bands, one point of noise in the
+    judge's number moved the total by twenty, and an answer about something
+    else entirely still scored 55.
+    """
+    floor = _env_float("RELEVANCE_MIN_CAP", 20)
+    full_at = max(1.0, _env_float("RELEVANCE_FULL_AT", 85))
+    return min(100.0, floor + (100.0 - floor) * max(0.0, relevance) / full_at)
+
+
+def skill_scores(
+    metrics: Dict[str, Any], rubric: Dict[str, float], fluency: float
+) -> Dict[str, float]:
+    """One flat 0-100 score per skill, omitting whatever was not measured."""
+    skills: Dict[str, Optional[float]] = {
+        "relevance": (metrics.get("relevance") or {}).get("relevance_score"),
+        **rubric,
+        "delivery": (metrics.get("acoustic") or {}).get("delivery_score"),
+        "fluency": fluency,
+        "presence": (metrics.get("visual") or {}).get("engagement_score"),
+        "language": (metrics.get("lexical") or {}).get("lexical_score"),
+    }
+    return {name: round(float(v), 1) for name, v in skills.items() if v is not None}
+
+
 def _update_baseline(user_id: str, score: float, is_onboarding: bool) -> float:
     """Store or compare against the user's personal baseline score."""
     target_user = user_id if user_id and user_id != "anonymous" else "guest"
@@ -419,6 +446,8 @@ def process_multimodal_session(
                     "delivery only, not whether the question was answered."
                 )
 
+        rubric = dict(assessment.rubric) if assessment else {}
+
         # 5. Renormalise weights over the modalities that are actually present ----
         weights = {
             "acoustic": (_env_float("WEIGHT_ACOUSTIC", 35), s_acoustic, modalities["acoustic"]),
@@ -468,16 +497,13 @@ def process_multimodal_session(
         # honest answer to "how well did you answer this?" is "you didn't".
         score_cap_reason = None
         if relevance_score is not None:
-            if relevance_score < _env_float("RELEVANCE_POOR_BELOW", 40):
-                cap = _env_float("RELEVANCE_POOR_CAP", 55)
-                if final_score > cap:
+            cap = relevance_ceiling(relevance_score)
+            if final_score > cap:
+                final_score = cap
+                if relevance_score < 40:
                     score_cap_reason = "off_topic"
-                    final_score = cap
-            elif relevance_score < _env_float("RELEVANCE_WEAK_BELOW", 70):
-                cap = _env_float("RELEVANCE_WEAK_CAP", 75)
-                if final_score > cap:
+                elif relevance_score < 70:
                     score_cap_reason = "partially_off_topic"
-                    final_score = cap
 
         if score_cap_reason:
             logger.info(
@@ -573,12 +599,17 @@ def process_multimodal_session(
             "critique": critique,
             "evidence": evidence,
             "metrics": metrics_payload,
+            # "delivery_only" means nobody checked whether the question was
+            # answered. The client must say so: a fluent off-topic answer
+            # scores in the 80s on delivery alone.
+            "score_kind": "full" if relevance_score is not None else "delivery_only",
+            "skills": skill_scores(metrics_payload, rubric, s_fluency),
             "transcript": transcript_data,
             # Versioned, consumer-facing summary of the above.
             "expression_profile": profile,
         }
 
-    except Exception as err:
+    except Exception:
         logger.exception("Multimodal scoring failed")
         return {
             "valid": False,
@@ -588,7 +619,9 @@ def process_multimodal_session(
             "communication_score": None,
             "confidence_score": None,
             "delta_score": 0.0,
-            "message": str(err),
+            # The exception text can carry paths or connection details; it is
+            # in the log above, not in the browser.
+            "message": "Analysis failed. Please try again.",
         }
 
 

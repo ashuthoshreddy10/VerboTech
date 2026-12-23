@@ -63,12 +63,27 @@ def _load_speech(seconds: float) -> np.ndarray:
     return y[: int(BROWSER_RATE * seconds)].astype(np.float32)
 
 
+def _accept_consent() -> None:
+    """A server with REQUIRE_CONSENT on refuses to stream until this is done."""
+    import requests
+
+    base = WS_BASE.replace("ws", "http", 1)
+    headers = {"Authorization": f"Bearer {AUTH_TOKEN}"}
+    status = requests.get(f"{base}/api/account/consent", headers=headers, timeout=10).json()
+    if not status["accepted"]:
+        body = {"version": status["current_version"], "is_adult": True}
+        requests.post(
+            f"{base}/api/account/consent", headers=headers, json=body, timeout=10
+        ).raise_for_status()
+
+
 async def _stream(pcm_48k: np.ndarray, label: str) -> dict:
     import websockets
 
     url = f"{WS_BASE}/ws/stream/pytest-{label}"
     live_updates = []
     final_result = None
+    _accept_consent()
 
     async with websockets.connect(url, max_size=None) as ws:
         await ws.send(

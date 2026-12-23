@@ -142,7 +142,7 @@ def build_reminder(current_streak: int, question_text: Optional[str]) -> Dict[st
         "title": title,
         "body": body,
         "tag": "verbotech-streak",
-        "url": "/",
+        "url": "/app",
     }
 
 

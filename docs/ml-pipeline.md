@@ -170,16 +170,18 @@ A weighted mean let excellent delivery carry an off-topic answer into the 60s.
 Since answering a different question well is not a good answer, low relevance
 caps the total:
 
-| Relevance | Effect | `score_capped_by` |
+| Relevance | Highest possible score | `score_capped_by` |
 |---|---|---|
-| ≥ 70 | no cap | `null` |
-| 40-69 | capped at 75 | `partially_off_topic` |
-| < 40 | capped at 55 | `off_topic` |
+| 0 | 20 | `off_topic` |
+| 40 | 58 | `partially_off_topic` |
+| 70 | 86 | `null` |
+| ≥ 85 | 100 | `null` |
 
-Thresholds are configurable (`RELEVANCE_POOR_BELOW`, `RELEVANCE_POOR_CAP`,
-`RELEVANCE_WEAK_BELOW`, `RELEVANCE_WEAK_CAP`). The Feedback screen explains
-any cap in words, because an unexplained 55 after a well-delivered answer is
-more confusing than a wrong 85.
+The ceiling is a straight line between those points (`RELEVANCE_MIN_CAP`,
+`RELEVANCE_FULL_AT`). It used to be two fixed bands, which let an answer about
+blue whales score 55 and made one point of judge noise worth twenty points of
+score. The report explains any cap in words, because an unexplained low score
+after a well-delivered answer is more confusing than a wrong high one.
 
 ### When it cannot be judged
 

@@ -108,6 +108,9 @@ try:
         task_time_limit=TASK_TIME_LIMIT,
         task_soft_time_limit=TASK_SOFT_TIME_LIMIT,
         task_acks_late=True,
+        # Celery documents a 4 second limit for a child to come up. Ours
+        # load Whisper and, on a new machine, compile the pitch tracker in turn.
+        worker_proc_alive_timeout=300,
         worker_prefetch_multiplier=1,  # scoring is CPU-heavy; do not hoard tasks
         broker_connection_retry_on_startup=True,
         broker_transport_options={"visibility_timeout": TASK_TIME_LIMIT + 60},

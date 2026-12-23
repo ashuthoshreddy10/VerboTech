@@ -1,218 +1,108 @@
 # API Reference
 
-VerboTech exposes a lightweight API surface for session orchestration, feedback management, and streaming telemetry.
+Every endpoint except `GET /` and `GET /health` needs a Firebase ID token:
 
-## REST Endpoints
-
-### `GET /`
-
-Returns a health-check response and indicates the API is reachable.
-
-**Response**
-
-```json
-{
-  "message": "VerboTech Phase 1 Streaming API is live"
-}
+```
+Authorization: Bearer <id token>
 ```
 
-### `POST /api/sessions`
+The caller's identity always comes from that token. A `user_id` in a body or
+path is never trusted. FastAPI serves the exact request and response schemas at
+`/docs` on a running server; this page covers what each endpoint is for.
 
-Saves final session metadata and confidence scores.
+Errors are `{"detail": "..."}` with a normal HTTP status. Limits are per account
+and answer `429` when exceeded.
 
-**Request Body**
+## Health
 
-```json
-{
-  "user_id": "user-123",
-  "question_id": "q-456",
-  "scenario_title": "Investor Pitch",
-  "category": "Presentation",
-  "difficulty": "Intermediate",
-  "duration": 78,
-  "silence_count": 4,
-  "silence_ratio": 0.12,
-  "eye_contact": "Good",
-  "expressiveness": "Expressive",
-  "confidence_score": 77.5,
-  "delta_score": 5.3
-}
-```
+| Endpoint | Returns |
+|---|---|
+| `GET /` | A fixed message |
+| `GET /health` | `database`, `vad_model` and `llm` status. Point uptime monitoring here: `llm` stops saying `ok` when the configured model has been retired or the key is rejected |
 
-**Response**
+## Practice
 
-```json
-{
-  "status": "success",
-  "session_id": 101
-}
-```
+| Endpoint | Limit/min | Purpose |
+|---|---|---|
+| `GET /api/questions` | 60 | The question library |
+| `GET /api/daily` | 60 | Today's challenge |
+| `GET /api/streak` | 60 | Current streak |
+| `POST /api/resume/parse` | 10 | Upload a PDF (`file`), get its text. Nothing is stored |
+| `POST /api/interviews` | 6 | Write a tailored interview. The resume and job post are used once and not stored |
+| `GET /api/interviews` | 60 | Interviews created so far |
+| `POST /api/follow-up` | 10 | The next question, from the answer just given. `null` is normal: there was nothing worth asking |
+| `POST /api/improve-answer` | 10 | A stronger version of an answer, with `[gaps]` for facts the speaker did not give |
 
-### `GET /api/sessions/{user_id}`
+`POST /api/interviews` body: `role` (required), `company`, `level`,
+`interview_type` (`mixed`, `behavioral`, `technical`, `hr`), `resume`,
+`job_description`, `count` (3 to 8). `tailored: false` in the reply means the AI
+was unavailable and library questions were used instead.
 
-Retrieves historical sessions for a given user.
+## Reports and progress
 
-**Example**
+| Endpoint | Limit/min | Purpose |
+|---|---|---|
+| `GET /api/sessions/{user_id}` | 60 | Own history. `403` for anyone else's id |
+| `GET /api/reports/{session_id}` | 60 | One stored report. `404` if it is not yours |
+| `DELETE /api/reports/{session_id}` | 30 | Delete it |
+| `GET /api/insights` | 60 | Skill averages, weakest skill, and what to practise next |
+| `POST /api/feedback` | 30 | The user's own rating of a score |
+| `POST /api/sessions` | 30 | Fallback save, used only when the scorer could not write the session. Marked `client`, so it never counts in a group dashboard |
 
-`GET /api/sessions/user-123`
+## Groups
 
-**Response**
+| Endpoint | Limit/min | Purpose |
+|---|---|---|
+| `POST /api/cohorts` | 10 | Create a group |
+| `GET /api/cohorts` | 60 | Groups you run and groups you are in |
+| `POST /api/cohorts/join` | 5 | Join with a code. The low limit stops code guessing |
+| `DELETE /api/cohorts/{id}/membership` | 10 | Leave |
+| `DELETE /api/cohorts/{id}` | 10 | Delete (owner only) |
+| `GET /api/cohorts/{id}/dashboard` | 30 | Member progress (owner only) |
 
-```json
-[
-  {
-    "id": 101,
-    "questionId": "q-456",
-    "scenarioTitle": "Investor Pitch",
-    "category": "Presentation",
-    "difficulty": "Intermediate",
-    "avgConfidence": 77.5,
-    "duration": 78,
-    "time": "2026-05-08T13:00:00"
-  }
-]
-```
+The dashboard returns names, counts, scores and skill averages since each member
+joined. It never returns transcripts, questions or coaching.
 
-### `POST /api/feedback`
+## Account
 
-Captures user-perceived feedback for AI score validation.
+| Endpoint | Limit/min | Purpose |
+|---|---|---|
+| `GET /api/account/consent` | 60 | Whether the current notice was accepted |
+| `POST /api/account/consent` | 10 | Accept it: `version`, `is_adult` |
+| `GET /api/account/export` | 5 | Everything held about the caller |
+| `DELETE /api/account` | 3 | Erase it all |
 
-**Request Body**
+With `REQUIRE_CONSENT=true` the stream refuses to start until consent is given.
 
-```json
-{
-  "session_id": 101,
-  "user_id": "user-123",
-  "perceived_score": 72.0,
-  "ai_score": 77.5,
-  "user_correction": "My pacing was too fast"
-}
-```
+## Reminders
 
-**Response**
+`GET /api/push/public-key`, `GET /api/push/status`, `POST /api/push/subscribe`,
+`POST /api/push/unsubscribe`, `POST /api/push/test`. See
+[notifications.md](notifications.md).
 
-```json
-{
-  "status": "Feedback absorbed into Flywheel successfully"
-}
-```
+## Stream: `/ws/stream/{session_id}`
 
-### `POST /api/follow-up`
+1. Send a `hello` first. Nothing else is accepted before it.
 
-The interviewer's next question in conversational mode, written from the
-answer just given. Costs one LLM call, so it is authenticated and rate
-limited at 10/minute.
+   ```json
+   {"type": "hello", "id_token": "...", "sample_rate": 16000, "format": "f32", "channels": 1, "tz_offset": 330}
+   ```
 
-**Request Body**
+2. Send audio as binary frames. In video mode, send face measurements as
+   `{"type": "tensor", "data": ...}`. Images are never sent.
+3. The server sends `live_vad` updates and `heartbeat`s.
+4. Finish:
 
-```json
-{
-  "questionPrompt": "Tell me about a time you led a project.",
-  "transcript": "I led the migration of our billing service last year...",
-  "mode": "voice",
-  "relevance": 88
-}
-```
+   ```json
+   {"action": "finish", "mode": "voice", "question_prompt": "...", "session_meta": {}}
+   ```
 
-`relevance` is the score the session assessment already produced, and is
-optional. Passing it costs a few tokens and stops the interviewer chasing a
-tangent when the answer did not address the question.
+5. The server sends `analysis_started`, then the scored result.
 
-**Response**
+| Close code | Meaning |
+|---|---|
+| `4401` | Missing or invalid token |
+| `4403` | Consent has not been given |
+| `4429` | Too many streams for this account |
 
-```json
-{
-  "question": "Which scope did you cut, and what did that cost you?"
-}
-```
-
-A `null` question is a normal outcome rather than an error: the answer had
-nothing to probe, or no usable question could be written. The client ends the
-interview and goes to the report instead of asking something generic.
-
-## WebSocket Contract
-
-### `ws://<host>/ws/stream/{session_id}`
-
-This endpoint is the streaming entry point for audio and vision telemetry.
-
-#### Message types
-
-- **Binary** — raw audio payloads captured from the browser.
-- **Text** — JSON payloads carrying vision tensor frames or terminal actions.
-
-#### Completion payload
-
-Clients should send a final `finish` action to signal the end of a session.
-
-```json
-{
-  "action": "finish",
-  "user_id": "user-123",
-  "is_onboarding": false
-}
-```
-
-### Example browser usage
-
-```js
-const ws = new WebSocket("ws://localhost:8000/ws/stream/session-001");
-
-ws.addEventListener("open", () => {
-  console.log("Connected to VerboTech telemetry stream");
-});
-
-ws.addEventListener("message", (event) => {
-  console.log("Worker response:", event.data);
-});
-
-function sendVisionFrame(frame) {
-  ws.send(JSON.stringify({ type: "tensor", data: frame }));
-}
-```
-
-## API Design Notes
-
-- The gateway is intentionally thin: it accepts telemetry, stores metadata, and delegates heavy compute to Celery.
-- Session payloads are designed for simple mobile or browser integration.
-- The WebSocket flow supports both binary audio capture and JSON tensor frames.
-- Future versions can add JWT/Firebase auth wrappers and input validation middleware.
-
-## Error Handling
-
-VerboTech should expose consistent error responses and HTTP status codes.
-
-**Typical response**
-
-```json
-{
-  "detail": "Invalid request payload"
-}
-```
-
-## Example cURL
-
-```bash
-curl -X POST http://localhost:8000/api/sessions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "user_id": "user-123",
-    "question_id": "q-456",
-    "scenario_title": "Investor Pitch",
-    "category": "Presentation",
-    "difficulty": "Intermediate",
-    "duration": 78,
-    "silence_count": 4,
-    "silence_ratio": 0.12,
-    "eye_contact": "Good",
-    "expressiveness": "Expressive",
-    "confidence_score": 77.5,
-    "delta_score": 5.3
-  }'
-```
-
-## Future API Enhancements
-
-- Add authenticated user sessions using Firebase JWT validation.
-- Add `/api/sessions/{session_id}/artifacts` for raw audio and tensor retrieval.
-- Add server-side model explainability metadata for each inference.
+`tests/test_stream_e2e.py` is a complete working client.
