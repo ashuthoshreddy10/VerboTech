@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 
 import Landing from "./screens/Landing";
+import ServerNotice from "./components/ServerNotice";
 import { Loading } from "./components/ui";
 
 // Loaded on demand, so a first visit does not download Firebase, the charts
@@ -33,6 +34,7 @@ function NotFound() {
 export default function App() {
   return (
     <Suspense fallback={<Loading />}>
+      <ServerNotice />
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/privacy" element={<Privacy />} />

@@ -18,8 +18,10 @@ What the code cannot do for you. Work through it before taking real users.
       check sign-up, reset and Google sign-in on the live site.
 - [ ] **New reminder keys.** Run `python -m jobs.generate_vapid_keys` for the live
       server. Never reuse the pair in `tests/__init__.py`: it is public.
-- [ ] **Backups.** Turn them on and restore one once.
-- [ ] **Alerts.** Set `SENTRY_DSN` and watch `/health`, including its `llm` field.
+- [ ] **Backups.** They run daily by themselves. Copy the `backups` folder to a
+      second place, and practise [a restore](deployment.md#backups) once.
+- [ ] **Alerts.** Run `python -m jobs.setup_alerts`, optionally set `SENTRY_DSN`,
+      and set `BACKEND_URL` for the [uptime check](deployment.md#monitoring).
 - [ ] **Scheduled jobs.** Reminders, and `python -m jobs.purge_expired` daily. The
       Docker stack already runs both.
 

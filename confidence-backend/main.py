@@ -59,6 +59,7 @@ from db import (  # noqa: E402  (import after load_dotenv so DATABASE_URL applie
     session_scope,
 )
 from logging_config import configure_logging  # noqa: E402
+from monitoring import start_monitoring  # noqa: E402
 from ml.audio.pcm import (  # noqa: E402
     TARGET_SAMPLE_RATE,
     decode_pcm,
@@ -89,9 +90,10 @@ from streaks import (  # noqa: E402
 )
 
 from reports import store_session  # noqa: E402
-from routes import account, cohorts, practice  # noqa: E402
+from routes import account, client_errors, cohorts, practice  # noqa: E402
 
 configure_logging()
+start_monitoring()
 logger = logging.getLogger("verbotech.api")
 
 # Re-exported so that ``from main import SessionLocal, UserBaseline`` keeps
@@ -185,6 +187,18 @@ async def _watch_llm() -> None:
         await asyncio.sleep(60 if _llm_state == "unavailable" else 3600)
 
 
+async def _daily_backup() -> None:
+    """Back up a SQLite database once a day. Does nothing on PostgreSQL."""
+    from jobs.backup import create_if_due
+
+    while True:
+        try:
+            await asyncio.to_thread(create_if_due)
+        except Exception:
+            logger.exception("The daily database backup failed")
+        await asyncio.sleep(3600)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Load the schema and the ML singletons once, before serving traffic."""
@@ -225,45 +239,20 @@ async def lifespan(_: FastAPI):
         except Exception:
             logger.exception("Prosody warmup failed; the first session will be slower")
 
-    llm_check = asyncio.create_task(_watch_llm())
+    background = [asyncio.create_task(_watch_llm())]
+    if os.getenv("AUTO_BACKUP", "true").lower() == "true":
+        background.append(asyncio.create_task(_daily_backup()))
 
     logger.info("Rate limiting: %s", describe_rate_limiting())
     logger.info("VerboTech API startup complete")
     try:
         yield
     finally:
-        llm_check.cancel()
+        for task in background:
+            task.cancel()
         engine.dispose()
         logger.info("VerboTech API shutdown complete")
 
-
-def _init_error_tracking() -> None:
-    """Report crashes to Sentry when SENTRY_DSN is set.
-
-    Request bodies and local variables are withheld: here they contain
-    transcripts, resumes and audio.
-    """
-    dsn = os.getenv("SENTRY_DSN", "").strip()
-    if not dsn:
-        return
-    import sentry_sdk
-
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=os.getenv("ENVIRONMENT", "production"),
-        max_request_body_size="never",
-        data_collection={
-            "user_info": False,
-            "http_bodies": [],
-            "stack_frame_variables": False,
-            "database_query_data": False,
-            "queues": False,
-        },
-        traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0")),
-    )
-
-
-_init_error_tracking()
 
 app = FastAPI(title="VerboTech API", version="4.0.0", lifespan=lifespan)
 
@@ -281,7 +270,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
-for _module in (practice, account, cohorts):
+for _module in (practice, account, cohorts, client_errors):
     app.include_router(_module.router)
 
 
@@ -290,7 +279,12 @@ for _module in (practice, account, cohorts):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    logger.warning("Validation error on %s: %s", request.url.path, exc.errors())
+    logger.warning(
+        "Validation error on %s: %s",
+        request.url.path,
+        # Not the submitted values: they can be a resume or an answer.
+        [(e["loc"], e["type"]) for e in exc.errors()],
+    )
     return JSONResponse(
         status_code=422,
         content={"error": "validation_error", "detail": exc.errors()},

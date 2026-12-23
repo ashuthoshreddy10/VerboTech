@@ -18,6 +18,7 @@ export default function Privacy() {
         <li><b>Transcripts, scores and coaching.</b> Kept so you can reopen reports and see progress. Transcripts and detailed reports are deleted automatically after a period set by us, normally 365 days. Scores stay until you delete them.</li>
         <li><b>Your resume and job post, if you add them.</b> Used once to write your questions, then discarded. The questions themselves are kept and may mention details from them.</li>
         <li><b>Account details.</b> Your email address and sign-in, handled by Google Firebase.</li>
+        <li><b>Crash reports.</b> If a page breaks, we receive the technical error and which page it was, not who you are.</li>
         <li><b>Practice dates, reminders and group memberships</b>, if you use those features.</li>
       </ul>
 
@@ -42,6 +43,7 @@ export default function Privacy() {
       <h2>Your choices</h2>
       <p>
         You can delete any report from its page. From <Link to="/account">Account</Link> you can download everything we hold, or delete it all.
+        Deleted data stays in our protected backups until they expire, normally within 14 days.
         You can withdraw consent by deleting your account. For anything else, including a complaint, write to <Contact />.
       </p>
 

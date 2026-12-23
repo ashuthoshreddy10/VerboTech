@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover - optional dependency
 
 from db import PushSubscription, UserStreak, init_db, session_scope  # noqa: E402
 from logging_config import configure_logging  # noqa: E402
+from monitoring import start_monitoring  # noqa: E402
 from notifications import (  # noqa: E402
     build_reminder,
     push_is_configured,
@@ -88,6 +89,7 @@ def main() -> int:
     args = parser.parse_args()
 
     configure_logging()
+    start_monitoring()
     init_db()
 
     if not push_is_configured():

@@ -1,4 +1,5 @@
 import { Component } from "react";
+import { reportError } from "../utils/reportError";
 
 /** One broken screen should not leave the user looking at a blank page. */
 export default class ErrorBoundary extends Component {
@@ -10,6 +11,7 @@ export default class ErrorBoundary extends Component {
 
   componentDidCatch(error, info) {
     console.error("Screen crashed:", error, info.componentStack);
+    reportError(error, info.componentStack);
   }
 
   render() {

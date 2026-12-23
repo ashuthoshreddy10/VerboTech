@@ -37,6 +37,12 @@ addressed the question, and interviews fall back to library questions.
 | `WHISPER_MODEL`, `WHISPER_LANGUAGE` | see template, `en` | Local speech recognition |
 | `TRANSCRIPT_RETENTION_DAYS` | `365` | Then `python -m jobs.purge_expired` erases transcripts and reports. `0` keeps them |
 | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` | empty, `0` | Error tracking. Request bodies, users and variables are not sent |
+| `ALERT_URL` | empty | ntfy topic or Discord webhook told about each new error, at most once an hour each. `python -m jobs.setup_alerts` makes one |
+| `ALERT_LABEL` | `Server` | Name at the start of each alert, to tell servers apart |
+| `AUTO_BACKUP` | `true` | Daily backup of a SQLite database by the API |
+| `BACKUP_DIR` | `backups` beside the database | Where SQLite backups go |
+| `BACKUP_PATH` | `./backups` | Docker only: host folder for PostgreSQL backups |
+| `BACKUP_KEEP_DAYS` | `14` | Older backups are deleted. The privacy notice states 14 |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | empty | Reminders. Create with the job in `jobs/` |
 | `RELEVANCE_MIN_CAP`, `RELEVANCE_FULL_AT` | `20`, `85` | See [ml-pipeline.md](ml-pipeline.md) |
 

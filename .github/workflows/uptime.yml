@@ -1,0 +1,28 @@
+name: Uptime
+
+# GitHub emails the owner when this fails. Set the repository variables SITE_URL
+# and BACKEND_URL (Settings > Secrets and variables > Actions > Variables);
+# whichever is empty is skipped.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE_URL: ${{ vars.SITE_URL || 'https://verbo-tech.vercel.app' }}
+      BACKEND_URL: ${{ vars.BACKEND_URL }}
+    steps:
+      - name: Website
+        run: curl -fsS --retry 3 --retry-delay 20 --retry-all-errors -m 30 "$SITE_URL/login" | grep -q 'id="root"'
+      - name: Server, database and AI
+        if: always() && env.BACKEND_URL != ''
+        run: |
+          curl -fsS --retry 3 --retry-delay 20 --retry-all-errors -m 60 "$BACKEND_URL/health" | tee health.json
+          jq -e '.status == "ok" and .database == "ok" and .vad_model == "loaded" and .llm != "unavailable"' health.json
