@@ -89,7 +89,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pip install pip-audit && pip-audit -r confidence-backend/requirements.txt --no-deps --disable-pip
+      - run: pip install pip-audit && pip-audit -r confidence-backend/requirements.txt
       - run: npm audit --audit-level=high
         if: always()
         working-directory: confidence-speaker
