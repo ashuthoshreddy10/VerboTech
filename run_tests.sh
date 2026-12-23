@@ -16,7 +16,19 @@ for g in 0 1 2 3; do
 done
 status=0
 for g in 0 1 2 3; do
-  if ! wait "${pids[$g]}"; then status=1; cat "$logs/$g.log"; fi
+  if ! wait "${pids[$g]}"; then
+    status=1
+    cat "$logs/$g.log"
+    # On GitHub, put the failures on the pull request itself.
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+      detail=$(sed -nE '/^(FAIL|ERROR): /,$p' "$logs/$g.log")
+      [ -n "$detail" ] || detail=$(tail -n 40 "$logs/$g.log")
+      detail=${detail:0:3500}
+      detail=${detail//'%'/%25}
+      detail=${detail//$'\r'/}
+      echo "::error title=Backend tests, group $g::${detail//$'\n'/%0A}"
+    fi
+  fi
   grep -E '^(Ran|OK|FAILED)' "$logs/$g.log"
 done
 exit $status
