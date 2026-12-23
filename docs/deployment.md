@@ -98,6 +98,21 @@ tool; Alembic is the natural fit and is not yet set up.
 - Redis: use managed Redis (e.g. AWS ElastiCache, Redis Cloud)
 - Database: use managed PostgreSQL for reliability
 
+### Option 3: Your own Windows PC, for a few testers
+
+Free, and only online while the PC is on. Not for a real launch: Tailscale's
+free plan is for non-commercial use.
+
+1. Install [Tailscale](https://tailscale.com/download) and sign in.
+2. Double-click `share-with-testers.cmd`. The first time, open the link it prints
+   and allow Funnel. It ends with `Online at https://...ts.net`.
+3. In Vercel, set `VITE_BACKEND_URL` to that address and redeploy. The address
+   stays the same, so this is needed once.
+
+The script always turns consent on, disables the test sign-in, accepts browser
+requests only from the live site, and uses port 8010, so a development server on
+8000 is never made public. Keep the laptop lid open: closing it still sleeps the PC.
+
 ## Build and Release Workflow
 
 1. Build frontend artifacts
