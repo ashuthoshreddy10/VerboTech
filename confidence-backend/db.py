@@ -7,6 +7,7 @@ the ML singletons and the ASGI app object) is avoided entirely.
 import datetime
 import logging
 import os
+import time
 from contextlib import contextmanager
 from typing import Iterator
 
@@ -24,6 +25,7 @@ from sqlalchemy import (
     inspect,
     text,
 )
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -396,10 +398,23 @@ def seed_questions(path: str = QUESTIONS_SEED_PATH) -> int:
 
 
 def init_db() -> None:
-    """Create tables and apply additive migrations. Safe to call repeatedly."""
-    Base.metadata.create_all(bind=engine)
-    run_safe_migrations()
-    seed_questions()
+    """Create tables and apply additive migrations. Safe to call repeatedly.
+
+    The API and each worker all call this as they start. On an empty database
+    two of them can try to create the same table, and one is refused; by the
+    next attempt the other has finished.
+    """
+    for attempts_left in (2, 1, 0):
+        try:
+            Base.metadata.create_all(bind=engine)
+            run_safe_migrations()
+            seed_questions()
+            break
+        except SQLAlchemyError:
+            if not attempts_left:
+                raise
+            logger.info("Database setup collided with another process; retrying")
+            time.sleep(1)
     logger.info("Database ready at %s", _redact(DATABASE_URL))
 
 

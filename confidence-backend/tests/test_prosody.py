@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -218,6 +219,20 @@ class TestScoreShape(unittest.TestCase):
                                   speech_duration_sec=6.0)
         self.assertIsNotNone(signals)
         self.assertLessEqual(signals["voiced_seconds"], 6.5)
+
+
+class TestPitchTrackerLoading(unittest.TestCase):
+    def test_first_use_waits_for_other_processes(self):
+        """Unlocked, workers starting together crashed on Linux (SIGSEGV)."""
+        from ml.audio import prosody
+
+        with patch.object(prosody, "_tracker_loaded", False), patch(
+            "filelock.FileLock"
+        ) as lock:
+            prosody._load_pitch_tracker()
+            prosody._load_pitch_tracker()
+            lock.assert_called_once()
+            lock.return_value.__enter__.assert_called_once()
 
 
 if __name__ == "__main__":

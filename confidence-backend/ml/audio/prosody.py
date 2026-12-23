@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
@@ -60,6 +61,10 @@ MAX_ANALYSIS_SEC = float(os.getenv("PROSODY_MAX_ANALYSIS_SEC", "120"))
 # at the ceiling samples are hitting the rails and the level is meaningless.
 MIN_AUDIBLE_DBFS = -50.0
 CLIPPING_CEILING = 0.99
+
+# Compiling takes about half a minute on a small server, and other workers wait.
+TRACKER_LOCK_TIMEOUT_SEC = 120
+_tracker_loaded = False
 
 # Conversational speech sits near 2-4 semitones of F0 variation. Sustained
 # movement under this reads as monotone.
@@ -125,6 +130,40 @@ def _speaking_rate(
     }
 
 
+def _load_pitch_tracker() -> None:
+    """Compile or load librosa's numba code, one process at a time.
+
+    Numba keeps compiled code in a cache on disk that all processes share.
+    Workers starting together would write and load it at the same moment, which
+    on Linux crashed the process outright (SIGSEGV inside librosa's localmin).
+    Everything prosody needs is run once here, so later calls never touch the
+    cache and need no lock.
+    """
+    global _tracker_loaded
+    if _tracker_loaded:
+        return
+    from filelock import FileLock
+
+    owner = getattr(os, "getuid", lambda: "")()
+    path = os.path.join(tempfile.gettempdir(), f"verbotech-numba{owner}.lock")
+    with FileLock(path, timeout=TRACKER_LOCK_TIMEOUT_SEC):
+        # Importing librosa already loads some of the compiled code.
+        import librosa
+
+        tone = 0.1 * np.sin(2.0 * np.pi * 120.0 * np.arange(PITCH_SR) / PITCH_SR)
+        tone = tone.astype(np.float32)
+        librosa.pyin(
+            tone,
+            fmin=F0_MIN_HZ,
+            fmax=F0_MAX_HZ,
+            sr=PITCH_SR,
+            hop_length=PITCH_HOP,
+            frame_length=PITCH_FRAME,
+        )
+        librosa.feature.rms(y=tone, hop_length=512)
+    _tracker_loaded = True
+
+
 def analyse_prosody(
     y: np.ndarray,
     sr: int,
@@ -140,8 +179,6 @@ def analyse_prosody(
     because concatenating the speech first would splice together moments that
     were seconds apart and invent a pitch jump at every join.
     """
-    import librosa
-
     try:
         y = np.asarray(y, dtype=np.float32).ravel()
     except (ValueError, TypeError):
@@ -169,6 +206,9 @@ def analyse_prosody(
         return None
 
     try:
+        _load_pitch_tracker()
+        import librosa
+
         y_pitch = librosa.resample(y, orig_sr=sr, target_sr=PITCH_SR)
         f0, _, _ = librosa.pyin(
             y_pitch,
@@ -244,19 +284,7 @@ def warmup_prosody() -> None:
     to re-running the whole pipeline in-process, ASR and LLM call included.
     """
     try:
-        import librosa
-
-        tone = 0.1 * np.sin(
-            2.0 * np.pi * 120.0 * np.arange(PITCH_SR) / PITCH_SR
-        ).astype(np.float32)
-        librosa.pyin(
-            tone,
-            fmin=F0_MIN_HZ,
-            fmax=F0_MAX_HZ,
-            sr=PITCH_SR,
-            hop_length=PITCH_HOP,
-            frame_length=PITCH_FRAME,
-        )
+        _load_pitch_tracker()
         logger.info("Prosody pitch tracker warmed")
     except Exception:
         logger.exception("Prosody warmup failed; the first session will be slower")
