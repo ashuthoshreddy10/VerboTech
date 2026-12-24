@@ -34,6 +34,8 @@ export async function getSessions() {
         category: r.category,
         mode: r.mode,
         score: r.avgConfidence,
+        version: r.scoreVersion || 1,
+        legacy: typeof r.legacyScore === "number" ? r.legacyScore : null,
         delta: typeof r.deltaScore === "number" ? r.deltaScore : null,
         duration: r.duration,
         time: r.time,

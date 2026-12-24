@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, FileText, Mic } from "lucide-react";
+import { ArrowRight, Dumbbell, FileText, Mic } from "lucide-react";
 
 import SessionList from "../components/SessionList";
 import { ReminderToggle } from "../components/ReminderToggle";
@@ -46,7 +46,7 @@ export default function Dashboard() {
       <div className="stack">
         {failed && <Notice kind="warn">Some of this page could not be loaded. Reload to try again.</Notice>}
 
-        <div className="grid-2">
+        <div className="grid-3">
           <Link className="choice" to="/interview/new">
             <FileText size={22} color="var(--accent)" aria-hidden="true" />
             <span className="title">Interview for a specific job</span>
@@ -56,6 +56,11 @@ export default function Dashboard() {
             <Mic size={22} color="var(--accent)" aria-hidden="true" />
             <span className="title">Practise one question</span>
             <span className="muted">Choose from the library and answer in 60 to 120 seconds.</span>
+          </Link>
+          <Link className="choice" to="/train">
+            <Dumbbell size={22} color="var(--accent)" aria-hidden="true" />
+            <span className="title">Train one hard thing</span>
+            <span className="muted">Surprises, harder questions, silence, new situations, or your own language to English.</span>
           </Link>
         </div>
 

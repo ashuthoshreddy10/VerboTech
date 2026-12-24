@@ -21,6 +21,7 @@ import { useFaceAnalyzer } from "../utils/useFaceAnalyzer";
 import { auth } from "../utils/firebase";
 import { api } from "../utils/apiClient";
 import { toAnswer } from "../utils/session";
+import { Notice } from "../components/ui";
 import { hush, say, setVoiceEnabled, voiceEnabled, voiceSupported } from "../utils/voice";
 
 const SOCKET_LABELS = {
@@ -60,7 +61,7 @@ function InputLevelMeter({ level, speaking }) {
                   : speaking
                     ? "var(--success, #22c55e)"
                     : "var(--accent)"
-                : "rgba(148, 163, 184, 0.18)",
+                : "var(--bg-raised)",
               transition: "background 80ms linear",
             }}
           />
@@ -77,7 +78,14 @@ const VISIBLE_SIGNAL = {
   Flat: "Still",
 };
 
-function Speaking({ question, mode, interviewId, position, total, onFinish, onQuit }) {
+/**
+ * One question, recorded.
+ *
+ * `silent` is for the exercise without cues: no reassurance and nothing that
+ * reacts to the voice. Faults are still shown, because a dead microphone is
+ * not part of the exercise.
+ */
+function Speaking({ question, mode, interviewId, position, total, onFinish, onQuit, silent = false, children }) {
   const duration = question.duration ?? 90;
   const isVoiceMode = mode === "voice";
   const isFollowUp = Boolean(question.isFollowUp);
@@ -120,6 +128,19 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
     liveVad.speech_present
   );
 
+  const interrupt = question.interrupt;
+  // When it was shown, on the recording's own clock, so the server can split
+  // the answer into before and after.
+  const interruptedAtRef = useRef(null);
+  const [interrupted, setInterrupted] = useState(false);
+  const recordedSeconds = stats.samplesSent / 16000;
+  // Read by the countdown without restarting it on every audio chunk.
+  const recordedSecondsRef = useRef(0);
+  useEffect(() => {
+    recordedSecondsRef.current = recordedSeconds;
+  }, [recordedSeconds]);
+  const elapsed = duration - timeLeft;
+
   const finalizedRef = useRef(false);
   const timeLeftRef = useRef(duration);
 
@@ -141,12 +162,14 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
         is_onboarding: false,
         mode,
         question_prompt: question.text,
+        language: question.language || "en",
         session_meta: {
           question_id: question.id || "follow-up",
           title: question.text,
           category: question.category || "general",
           difficulty: question.difficulty || "medium",
           interview_id: interviewId || "",
+          interrupted_at: interruptedAtRef.current,
         },
       });
     } catch (err) {
@@ -210,10 +233,14 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
       const next = timeLeft - 1;
       setTimeLeft(next);
       timeLeftRef.current = next;
+      if (interrupt && interruptedAtRef.current === null && duration - next >= interrupt.after) {
+        interruptedAtRef.current = recordedSecondsRef.current;
+        setInterrupted(true);
+      }
       if (next <= 0) finalizeSession();
     }, 1000);
     return () => clearTimeout(timer);
-  }, [timeLeft, hasStarted, isBlocked, isFinalizing, finalizeSession]);
+  }, [timeLeft, hasStarted, isBlocked, isFinalizing, finalizeSession, interrupt, duration]);
 
   const endSessionNow = useCallback(() => {
     finalizeSession();
@@ -264,7 +291,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
     return null;
   }, [errorMessage, pipelineState, socketState, noSignalWarning]);
 
-  const heading = isFollowUp
+  const heading = question.heading ? question.heading : isFollowUp
     ? "Follow-up question"
     : total > 1
       ? `Question ${position} of ${total}`
@@ -298,6 +325,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
             Up to {duration} seconds. Your browser will ask for the microphone
             {isVoiceMode ? "" : " and camera"}.
           </p>
+          {children}
           <div className="row">
             <button
               className="btn btn-primary"
@@ -310,7 +338,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
               <Mic size={17} /> Start recording
             </button>
             <button className="btn btn-secondary" onClick={onQuit}>
-              {position > 1 || isFollowUp ? "End interview" : "Back"}
+              {question.quitLabel || (position > 1 || isFollowUp ? "End interview" : "Back")}
             </button>
           </div>
         </div>
@@ -334,8 +362,10 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
           >
             <Loader2 size={48} color="var(--success)" />
           </Motion.div>
-          <h1 style={{ marginBottom: "12px", fontSize: "1.5rem" }}>Scoring your answer</h1>
-          <p>Checking what you said, how you said it, and whether it answers the question.</p>
+          <h1 style={{ marginBottom: "12px", fontSize: "1.5rem" }}>{silent ? "Saving" : question.language && question.language !== "en" ? "Writing down what you said" : "Scoring your answer"}</h1>
+          {!silent && !(question.language && question.language !== "en") && (
+            <p>Checking what you said, how you said it, and whether it answers the question.</p>
+          )}
         </Motion.div>
       </div>
     );
@@ -375,6 +405,21 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
     );
   }
 
+  if (silent) {
+    return (
+      <div className="speaking-page">
+        <div className="card" style={{ width: "100%", maxWidth: 640 }}>
+          <h1 style={{ fontSize: "1.5rem", lineHeight: 1.35, marginBottom: 28 }}>{question.text}</h1>
+          {captureWarning && <Notice kind="warn" style={{ marginBottom: 18 }}>{captureWarning}</Notice>}
+          <div className="row between">
+            <span className="timer-pill" role="timer"><Clock size={16} aria-hidden="true" /> {formatTime(timeLeft)}</span>
+            <button className="btn btn-secondary" onClick={endSessionNow}>Finish</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const statusBadge = (
     <Motion.div
       style={{ position: "absolute", top: 16, right: 16, display: "flex", gap: "8px" }}
@@ -385,7 +430,8 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
           display: "flex",
           alignItems: "center",
           gap: "8px",
-          background: "rgba(0,0,0,0.6)",
+          background: "rgba(0,0,0,0.72)",
+          color: "#fff",
           padding: "6px 12px",
           borderRadius: "99px",
           backdropFilter: "blur(4px)",
@@ -403,7 +449,8 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
           display: "flex",
           alignItems: "center",
           gap: "8px",
-          background: "rgba(0,0,0,0.6)",
+          background: "rgba(0,0,0,0.72)",
+          color: "#fff",
           padding: "6px 12px",
           borderRadius: "99px",
           backdropFilter: "blur(4px)",
@@ -423,6 +470,12 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
 
   return (
     <div className="speaking-page">
+      {interrupted && elapsed < interrupt.after + 25 && (
+        <div className="interrupt" role="alert">
+          <span className="eyebrow">Interviewer</span>
+          <p>{interrupt.text}</p>
+        </div>
+      )}
       <Motion.div
         className="dashboard-layout"
         initial={{ opacity: 0, y: 20 }}
@@ -456,8 +509,8 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
                   display: "flex",
                   gap: "10px",
                   alignItems: "flex-start",
-                  background: "rgba(234, 179, 8, 0.12)",
-                  border: "1px solid rgba(234, 179, 8, 0.45)",
+                  background: "var(--warning-soft)",
+                  border: "1px solid var(--warning)",
                   color: "var(--text-primary)",
                   borderRadius: "10px",
                   padding: "12px 14px",
@@ -465,7 +518,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
                   overflow: "hidden",
                 }}
               >
-                <AlertTriangle size={18} color="#eab308" style={{ flexShrink: 0 }} />
+                <AlertTriangle size={18} color="var(--warning)" style={{ flexShrink: 0 }} />
                 <span>{captureWarning}</span>
               </Motion.div>
             )}
@@ -475,7 +528,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
             <div
               className="camera-container"
               style={{
-                background: "linear-gradient(180deg, #18181b 0%, #09090b 100%)",
+                background: "var(--bg-elevated)",
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
@@ -496,7 +549,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
                   height: "96px",
                   borderRadius: "50%",
                   background: liveVad.speech_present
-                    ? "rgba(34, 197, 94, 0.15)"
+                    ? "var(--success-soft)"
                     : "var(--accent-soft)",
                   border: liveVad.speech_present
                     ? "2px solid var(--success, #22c55e)"

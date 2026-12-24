@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion as Motion } from "framer-motion";
-import { ArrowLeft, BarChart2, TrendingUp, TrendingDown } from "lucide-react";
+import { BarChart2, TrendingUp, TrendingDown } from "lucide-react";
 import {
   CategoryScale,
   Chart as ChartJS,
@@ -15,8 +15,10 @@ import {
 } from "chart.js";
 import { Line } from "react-chartjs-2";
 
+import ProgressNav from "../components/ProgressNav";
 import { Loading, Notice } from "../components/ui";
 import { getSessions } from "../utils/storage";
+import { cssColor, shownTheme, subscribeTheme } from "../utils/theme";
 
 // Chart.js v4 ships nothing registered by default: a <Line> rendered without
 // this throws "category is not a registered scale".
@@ -31,13 +33,12 @@ ChartJS.register(
   Legend
 );
 
-const AXIS_COLOR = "#b3bccb";
-const GRID_COLOR = "rgba(148, 163, 184, 0.12)";
-
 export default function ConfidenceTrends() {
   const [sessions, setSessions] = useState(null);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  // Redraw when the theme changes: a canvas cannot use CSS variables.
+  useSyncExternalStore(subscribeTheme, shownTheme);
 
   useEffect(() => {
     let active = true;
@@ -88,19 +89,35 @@ export default function ConfidenceTrends() {
   }
 
   const labels = scored.map((s) => new Date(s.time).toLocaleDateString());
+  const axis = cssColor("--text-secondary");
+  const grid = cssColor("--border-light");
+  const newest = Math.max(...scored.map((s) => s.version));
+  // Two ways of scoring are two lines, never one: the jump between them is
+  // ours, not the speaker's. The older one continues, for comparison.
+  const hasOld = scored.some((s) => s.version < newest);
 
   const scoreData = {
     labels,
     datasets: [
       {
-        label: "Score",
-        data: scored.map((s) => s.score),
-        borderColor: "#8ab4ff",
-        backgroundColor: "rgba(138, 180, 255, 0.15)",
+        label: hasOld ? "Score (new scoring)" : "Score",
+        data: scored.map((s) => (s.version === newest ? s.score : null)),
+        borderColor: cssColor("--accent"),
+        backgroundColor: cssColor("--accent-soft"),
         fill: true,
         tension: 0.3,
         pointRadius: 3,
       },
+      ...(hasOld
+        ? [{
+            label: "Earlier scoring",
+            data: scored.map((s) => s.legacy ?? (s.version < newest ? s.score : null)),
+            borderColor: cssColor("--text-tertiary"),
+            borderDash: [5, 5],
+            tension: 0.3,
+            pointRadius: 2,
+          }]
+        : []),
     ],
   };
 
@@ -112,8 +129,8 @@ export default function ConfidenceTrends() {
       {
         label: "vs your baseline",
         data: scored.map((s) => s.delta),
-        borderColor: "#45d6a4",
-        backgroundColor: "rgba(69, 214, 164, 0.12)",
+        borderColor: cssColor("--success"),
+        backgroundColor: cssColor("--success-soft"),
         fill: true,
         tension: 0.3,
         pointRadius: 3,
@@ -127,11 +144,11 @@ export default function ConfidenceTrends() {
     maintainAspectRatio: false,
     interaction: { mode: "index", intersect: false },
     plugins: {
-      legend: { labels: { color: AXIS_COLOR } },
+      legend: { labels: { color: axis } },
     },
     scales: {
-      x: { ticks: { color: AXIS_COLOR }, grid: { color: GRID_COLOR } },
-      y: { ticks: { color: AXIS_COLOR }, grid: { color: GRID_COLOR } },
+      x: { ticks: { color: axis }, grid: { color: grid } },
+      y: { ticks: { color: axis }, grid: { color: grid } },
     },
   };
 
@@ -139,6 +156,7 @@ export default function ConfidenceTrends() {
 
   return (
     <div className="page">
+      <ProgressNav />
       <div>
         <Motion.div
           initial={{ opacity: 0, y: -16 }}
@@ -148,11 +166,6 @@ export default function ConfidenceTrends() {
           <div>
             <h1 style={{ marginBottom: "6px" }}>Trends</h1>
             <p>How your scores move over time, and against your own baseline.</p>
-          </div>
-          <div style={{ display: "flex", gap: "12px" }}>
-            <button className="btn btn-secondary" onClick={() => navigate("/history")}>
-              <ArrowLeft size={16} /> History
-            </button>
           </div>
         </Motion.div>
 
@@ -203,8 +216,13 @@ export default function ConfidenceTrends() {
         <div className="panel" style={{ padding: "24px", marginBottom: "24px" }}>
           <h2 style={{ fontSize: "1.1rem", marginBottom: "16px", color: "var(--text-secondary)" }}>Score over time</h2>
           <div style={{ height: "300px" }}>
-            <Line data={scoreData} options={baseOptions} />
+            <Line data={scoreData} options={baseOptions} role="img" aria-label={`Line chart of ${scored.length} scores`} />
           </div>
+          {hasOld && (
+            <p className="small" style={{ marginTop: 14 }}>
+              Scoring changed: content now counts for more and delivery for less. The dashed line continues the earlier scoring, so you can still compare.
+            </p>
+          )}
         </div>
 
         {deltas.length > 0 && (
@@ -217,7 +235,8 @@ export default function ConfidenceTrends() {
             </div>
             <p style={{ marginTop: "14px", fontSize: "0.85rem", color: "var(--text-tertiary)" }}>
               Above zero means the session beat the baseline set on your first
-              recorded run; below means it fell short of it.
+              recorded run; below means it fell short of it. The baseline starts
+              again when scoring changes.
             </p>
           </div>
         )}

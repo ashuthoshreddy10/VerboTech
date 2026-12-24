@@ -107,7 +107,7 @@ export async function fetchStreak() {
  * unreachable, or there was nothing in the answer to probe. The caller ends
  * the interview in that case rather than asking something generic.
  */
-export async function fetchFollowUpQuestion({ questionPrompt, transcript, mode, relevance }) {
+export async function fetchFollowUpQuestion({ questionPrompt, transcript, mode, relevance, sessionId, persona }) {
   try {
     const res = await authorizedFetch("/api/follow-up", {
       method: "POST",
@@ -117,10 +117,13 @@ export async function fetchFollowUpQuestion({ questionPrompt, transcript, mode, 
         transcript: transcript || "",
         mode: mode || "video",
         relevance: typeof relevance === "number" ? relevance : null,
+        session_id: sessionId ?? null,
+        persona: persona || "neutral",
       }),
     });
     if (!res.ok) return null;
-    return (await res.json())?.question ?? null;
+    const data = await res.json();
+    return data?.question ? data : null;
   } catch (err) {
     console.warn("Follow-up question unavailable:", err);
     return null;

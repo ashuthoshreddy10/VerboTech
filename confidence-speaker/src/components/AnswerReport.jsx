@@ -1,9 +1,12 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 
 import { api, authorizedFetch } from "../utils/apiClient";
 import { SKILL_LABELS, describeFailure, tone } from "../utils/session";
+import { Arena, Reasoning } from "./Analysis";
+import { Dimensions } from "./Scores";
 import { SessionReplay } from "./SessionReplay";
+import WithGaps from "./WithGaps";
 import { Change, Notice, SkillMeters } from "./ui";
 
 const CAP_TEXT = {
@@ -16,13 +19,6 @@ const CAP_TEXT = {
     "Some of it was relevant. Answer the question directly in your first sentence to raise the score.",
   ],
 };
-
-/** Gaps the candidate must fill, like [how many users], stand out. */
-function WithGaps({ text }) {
-  return text.split(/(\[[^\]]+\])/).map((part, i) =>
-    part.startsWith("[") ? <mark key={i}>{part}</mark> : <Fragment key={i}>{part}</Fragment>
-  );
-}
 
 function StrongerAnswer({ answer }) {
   const [state, setState] = useState({ status: "idle" });
@@ -130,7 +126,7 @@ function RateScore({ answer }) {
     try {
       await api("/api/feedback", {
         method: "POST",
-        body: { session_id: answer.id, user_id: "me", perceived_score: value, ai_score: answer.score, user_correction: note },
+        body: { session_id: answer.id, perceived_score: value, user_correction: note },
       });
       setState("sent");
     } catch {
@@ -183,7 +179,10 @@ export default function AnswerReport({ answer, live = false, showScore = true })
       {showScore && (
         <div className="row" style={{ gap: 20, alignItems: "flex-end" }}>
           <div className={`big-score tone-${tone(answer.score)}`}>{answer.score}<small> / 100</small></div>
-          {answer.delta !== null && <Change value={answer.delta} suffix=" against your baseline" />}
+          <div>
+            {answer.range && <div className="muted">Likely between {answer.range[0]} and {answer.range[1]}</div>}
+            {answer.delta !== null && <Change value={answer.delta} suffix=" against your baseline" />}
+          </div>
         </div>
       )}
 
@@ -200,12 +199,34 @@ export default function AnswerReport({ answer, live = false, showScore = true })
 
       <Coaching key={answer.id ?? answer.question} answer={answer} live={live} />
 
-      {skills.length > 0 && (
+      {answer.dimensions ? (
         <section className="panel">
-          <h2>Skill by skill</h2>
-          <SkillMeters skills={skills} />
+          <h2>What the score is made of</h2>
+          <Dimensions dimensions={answer.dimensions} />
+          <p className="small" style={{ marginTop: 18 }}>
+            Content counts for most of the score and delivery for 15%. Camera signals and answer length count for nothing. Scores come from an AI and have not been checked against human interviewers yet.
+          </p>
+        </section>
+      ) : (
+        skills.length > 0 && (
+          <section className="panel">
+            <h2>Skill by skill</h2>
+            <SkillMeters skills={skills} />
+          </section>
+        )
+      )}
+
+      {(answer.evidence.strongest || answer.evidence.weakest) && (
+        <section className="panel">
+          <h2>In your own words</h2>
+          <ul className="list">
+            {answer.evidence.strongest && <li className="finding tone-good"><b>Most convincing</b><span>&ldquo;{answer.evidence.strongest}&rdquo;</span></li>}
+            {answer.evidence.weakest && <li className="finding tone-fair"><b>Least convincing</b><span>&ldquo;{answer.evidence.weakest}&rdquo;</span></li>}
+          </ul>
         </section>
       )}
+
+      {answer.id !== null && answer.transcript.length >= 10 && <Reasoning key={`g-${answer.id}`} sessionId={answer.id} />}
 
       {(focus.length > 0 || strengths.length > 0) && (
         <section className="panel">
@@ -235,6 +256,18 @@ export default function AnswerReport({ answer, live = false, showScore = true })
         </section>
       )}
 
+      {answer.hesitations.some((h) => h.mid_sentence) && (
+        <section className="panel">
+          <h2>Where you stopped to think</h2>
+          <ul className="list">
+            {answer.hesitations.filter((h) => h.mid_sentence).slice(0, 5).map((h) => (
+              <li key={h.at} className="finding tone-none"><b>{h.seconds} seconds, after &ldquo;{h.after}&rdquo;</b></li>
+            ))}
+          </ul>
+          <p className="small" style={{ marginTop: 14 }}>A pause is not a mistake. Several in one place can show which part of the story to prepare.</p>
+        </section>
+      )}
+
       {answer.recording ? (
         <SessionReplay blob={answer.recording} words={answer.words} transcript={answer.transcript} truncated={answer.recordingTruncated} />
       ) : (
@@ -245,7 +278,8 @@ export default function AnswerReport({ answer, live = false, showScore = true })
       )}
 
       {answer.transcript.length >= 10 && <StrongerAnswer key={`s-${answer.id ?? answer.question}`} answer={answer} />}
-      {live && <RateScore key={`r-${answer.id ?? answer.question}`} answer={answer} />}
+      {answer.id !== null && answer.transcript.split(/\s+/).length >= 15 && <Arena key={`a-${answer.id}`} sessionId={answer.id} />}
+      {live && answer.id !== null && <RateScore key={`r-${answer.id ?? answer.question}`} answer={answer} />}
     </div>
   );
 }

@@ -34,8 +34,8 @@ export function StreakBadge({ streak, compact = false }) {
           gap: "6px",
           padding: "4px 10px",
           borderRadius: "99px",
-          background: alive ? "rgba(245, 158, 11, 0.12)" : "rgba(113, 113, 122, 0.12)",
-          border: `1px solid ${alive ? "rgba(245,158,11,0.4)" : "rgba(113,113,122,0.3)"}`,
+          background: alive ? "var(--warning-soft)" : "var(--bg-elevated)",
+          border: `1px solid ${alive ? "var(--warning)" : "var(--border-strong)"}`,
           fontSize: "0.85rem",
           fontWeight: 600,
           color: alive ? "var(--warning, #f59e0b)" : "var(--text-tertiary, #71717a)",
@@ -143,8 +143,8 @@ export function StreakResult({ streak }) {
         gap: "14px",
         padding: "14px 18px",
         borderRadius: "12px",
-        background: resetFrom ? "rgba(113,113,122,0.10)" : "rgba(245, 158, 11, 0.10)",
-        border: `1px solid ${resetFrom ? "rgba(113,113,122,0.3)" : "rgba(245,158,11,0.35)"}`,
+        background: resetFrom ? "var(--bg-elevated)" : "var(--warning-soft)",
+        border: `1px solid ${resetFrom ? "var(--border-strong)" : "var(--warning)"}`,
         marginBottom: "20px",
       }}
     >

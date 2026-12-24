@@ -182,7 +182,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
             flex: 1,
             height: "8px",
             borderRadius: "4px",
-            background: "rgba(148,163,184,0.2)",
+            background: "var(--bg-raised)",
             cursor: "pointer",
             position: "relative",
           }}
@@ -219,7 +219,7 @@ export function SessionReplay({ blob, words, transcript, truncated }) {
           overflowY: "auto",
           padding: "12px 14px",
           borderRadius: "10px",
-          background: "rgba(148,163,184,0.06)",
+          background: "var(--bg-elevated)",
         }}
       >
         {hasWords ? (

@@ -4,12 +4,67 @@ import { deleteUser, sendEmailVerification, signOut } from "firebase/auth";
 import { Download, LogOut } from "lucide-react";
 
 import { ReminderToggle } from "../components/ReminderToggle";
-import { Notice } from "../components/ui";
+import { Notice, SwitchRow } from "../components/ui";
 import { api } from "../utils/apiClient";
 import { downloadFile } from "../utils/csv";
 import { auth } from "../utils/firebase";
 import { unsubscribeFromPush } from "../utils/pushNotifications";
 import { clearLocalData } from "../utils/storage";
+import { getTheme, setTheme } from "../utils/theme";
+import { useApi } from "../utils/useApi";
+
+const THEMES = [["device", "Same as my device"], ["light", "Light"], ["dark", "Dark"]];
+const KEEP = [[null, "Until our limit"], [30, "30 days"], [90, "90 days"], [180, "180 days"]];
+
+function Appearance() {
+  const [theme, pick] = useState(getTheme);
+  return (
+    <section className="panel">
+      <h2>Appearance</h2>
+      <div className="chips" role="group" aria-label="Appearance">
+        {THEMES.map(([id, text]) => <button key={id} type="button" className="chip" aria-pressed={theme === id} onClick={() => { setTheme(id); pick(id); }}>{text}</button>)}
+      </div>
+    </section>
+  );
+}
+
+function Privacy() {
+  const { data, error, setData } = useApi("/api/preferences");
+  const [problem, setProblem] = useState("");
+  if (error || !data) return error ? <Notice kind="bad">{error}</Notice> : null;
+
+  const save = async (change) => {
+    setProblem("");
+    const before = data;
+    setData({ ...data, ...change });
+    try {
+      setData(await api("/api/preferences", { method: "POST", body: { ...data, ...change } }));
+    } catch (err) {
+      setData(before);
+      setProblem(err.message);
+    }
+  };
+
+  return (
+    <section className="panel stack">
+      <h2>Privacy</h2>
+      {problem && <Notice kind="bad">{problem}</Notice>}
+      <SwitchRow checked={data.allow_visual} onChange={(allow_visual) => save({ allow_visual })} title="Allow camera analysis">
+        Lets video practice measure gaze and expression. When off, the server throws those numbers away even if they are sent.
+      </SwitchRow>
+      <SwitchRow checked={data.remember_claims} onChange={(remember_claims) => save({ remember_claims })} title="Remember what I say about my work">
+        Compares your answers across interviews. Switching this off erases everything remembered so far.
+      </SwitchRow>
+      <div className="field">
+        <span className="label">Keep my transcripts for</span>
+        <div className="chips" role="group" aria-label="Keep my transcripts for">
+          {KEEP.map(([days, text]) => <button key={text} type="button" className="chip" aria-pressed={data.retention_days === days} onClick={() => save({ retention_days: days })}>{text}</button>)}
+        </div>
+        <span className="hint">Older transcripts, reasoning maps, exercises and remembered facts are then deleted. Scores and speaking averages stay until you delete them.</span>
+      </div>
+    </section>
+  );
+}
 
 export default function Account() {
   const user = auth.currentUser;
@@ -88,11 +143,13 @@ export default function Account() {
         )}
 
         <ReminderToggle />
+        <Appearance />
+        <Privacy />
 
         <section className="panel">
           <h2>Your data</h2>
           <p style={{ marginBottom: 14 }}>
-            Everything we hold about you, as one file: transcripts, scores, interviews and settings. The{" "}
+            Everything we hold about you, as one file: transcripts, scores, exercises, remembered facts and settings. The{" "}
             <Link className="link" to="/privacy">privacy notice</Link> explains how each is used.
           </p>
           <button className="btn btn-secondary" onClick={download} disabled={busy}><Download size={16} /> Download my data</button>
@@ -101,7 +158,7 @@ export default function Account() {
         <section className="panel">
           <h2>Delete account</h2>
           <p style={{ marginBottom: 14 }}>
-            Permanently removes your transcripts, scores, interviews, streak and any groups you run. This cannot be undone.
+            Permanently removes your transcripts, scores, exercises, remembered facts, interviews, streak and any groups you run. This cannot be undone.
           </p>
           <div className="field" style={{ maxWidth: 320, marginBottom: 14 }}>
             <label htmlFor="confirm">Type DELETE to confirm</label>

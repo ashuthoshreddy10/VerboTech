@@ -600,6 +600,7 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
       mode: sessionMode,
       question_prompt: questionPrompt,
       session_meta: sessionMeta,
+      language,
     } = {}) => {
       setPipelineState(PIPELINE_STATES.FINALIZING);
 
@@ -628,7 +629,8 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
               status: "timeout",
             });
           }
-        }, FINALIZE_TIMEOUT_MS);
+          // The multilingual model may have to be loaded first.
+        }, language && language !== "en" ? 4 * FINALIZE_TIMEOUT_MS : FINALIZE_TIMEOUT_MS);
 
         sendJson({
           type: "finish",
@@ -640,6 +642,7 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
           question_prompt: questionPrompt || "",
           // Labels for the stored report; the server scores without them.
           session_meta: sessionMeta || null,
+          language: language || "en",
         });
       });
     },
