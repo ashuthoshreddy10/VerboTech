@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import db as database  # noqa: E402
 import main  # noqa: E402
-from auth import AuthenticatedUser, get_current_user  # noqa: E402
+from auth import AuthenticatedUser, get_current_user, get_signed_in_user  # noqa: E402
 from intelligence import arena, claims, judge, multilingual, questions, reasoning  # noqa: E402
 from reports import store_session  # noqa: E402
 
@@ -90,6 +90,7 @@ class ApiCase(unittest.TestCase):
 
     def as_(self, user):
         main.app.dependency_overrides[get_current_user] = lambda: user
+        main.app.dependency_overrides[get_signed_in_user] = lambda: user
 
     def model(self, **replies):
         script = Script(**replies)

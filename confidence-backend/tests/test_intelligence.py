@@ -123,6 +123,12 @@ class TestReplyParsing(unittest.TestCase):
         from ml.llm.structured import parse_object
         self.assertEqual(parse_object('{"a": {"b": {"c": 1}}'), {"a": {"b": {"c": 1}}})
         self.assertIsNone(parse_object('{"a": {"b": {"c": 1}, "d": "you sho'))
+        # Seen live: a brace too many after every item, with nothing missing.
+        self.assertEqual(
+            parse_object('{"answers": {"A": {"x": 1}}, "B": {"x": 2}}, "C": {"x": 3}}}'),
+            {"answers": {"A": {"x": 1}}, "B": {"x": 2}, "C": {"x": 3}},
+        )
+        self.assertIsNone(parse_object('{"a": 1} and then {"b": 2}'))
 
 
 class TestScoring(unittest.TestCase):

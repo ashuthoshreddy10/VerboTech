@@ -12,8 +12,10 @@ import logging
 import os
 
 from db import (
-    AnswerArena, Claim, ClaimLink, ReasoningGraph, SessionData, TrainingRun, UserPreference, session_scope,
+    AnswerArena, Claim, ClaimLink, ReasoningGraph, SessionData, TrainingRun, UsageEvent, UserPreference,
+    session_scope,
 )
+from usage import KEEP_DAYS
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +52,16 @@ def purge(days: int, now: datetime.datetime | None = None) -> int:
                 db, now - datetime.timedelta(days=row.retention_days),
                 lambda model, uid=row.user_id: model.user_id == uid,
             )
+        db.query(UsageEvent).filter(UsageEvent.created_at < now - datetime.timedelta(days=KEEP_DAYS)).delete(
+            synchronize_session=False
+        )
         return count
+
+
+def purge_as_configured() -> int:
+    return purge(int(os.getenv("TRANSCRIPT_RETENTION_DAYS", "365")))
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    logger.info("Purged %d expired reports", purge(int(os.getenv("TRANSCRIPT_RETENTION_DAYS", "365"))))
+    logger.info("Purged %d expired reports", purge_as_configured())

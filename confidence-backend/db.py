@@ -17,6 +17,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Float,
+    Index,
     Integer,
     String,
     Text,
@@ -139,6 +140,11 @@ class SessionData(Base):
     legacy_score = Column(Float)
     # Looked for claims in this answer already, even if there were none.
     claims_checked = Column(Boolean, default=False)
+    # The recording it came from, so a browser that lost its connection can find
+    # the score, and the same recording is never stored twice.
+    stream_id = Column(String)
+
+    __table_args__ = (Index("uq_sessions_stream", "user_id", "stream_id", unique=True),)
 
 
 class InterviewPlan(Base):
@@ -379,7 +385,60 @@ class BenchmarkRating(Base):
     item_id = Column(String, index=True, nullable=False)
     user_id = Column(String, index=True, nullable=False)  # the rater
     scores_json = Column(Text, nullable=False)
+    note = Column(Text)
     created_at = Column(UtcDateTime, default=_utcnow)
+
+
+class BenchmarkAssignment(Base):
+    """Which rater was asked to rate which answer."""
+
+    __tablename__ = "benchmark_assignments"
+
+    item_id = Column(String, primary_key=True)
+    user_id = Column(String, primary_key=True, index=True)  # the rater
+    created_at = Column(UtcDateTime, default=_utcnow)
+
+
+class PilotMember(Base):
+    """Someone invited to the trial. ``user_id`` is filled in when they arrive."""
+
+    __tablename__ = "pilot_members"
+
+    email = Column(String, primary_key=True)
+    role = Column(String, nullable=False, default="participant")
+    user_id = Column(String, index=True)
+    invited_by = Column(String)
+    created_at = Column(UtcDateTime, default=_utcnow)
+    joined_at = Column(UtcDateTime)
+    revoked_at = Column(UtcDateTime)
+
+
+class PilotFeedback(Base):
+    """What someone chose to tell us about the app."""
+
+    __tablename__ = "pilot_feedback"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String, index=True, nullable=False)
+    kind = Column(String, nullable=False)
+    message = Column(Text, nullable=False)
+    rating = Column(Integer)
+    page = Column(String)
+    created_at = Column(UtcDateTime, default=_utcnow, index=True)
+
+
+class UsageEvent(Base):
+    """That something happened and how long it took, never what was said."""
+
+    __tablename__ = "usage_events"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String, index=True)
+    kind = Column(String, nullable=False)
+    outcome = Column(String, nullable=False)
+    seconds = Column(Float)
+    detail = Column(String)
+    created_at = Column(UtcDateTime, default=_utcnow, index=True)
 
 
 class PushSubscription(Base):

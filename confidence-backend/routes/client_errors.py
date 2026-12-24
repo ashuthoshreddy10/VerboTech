@@ -6,6 +6,7 @@ import logging
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+import usage
 from rate_limit import limiter
 
 logger = logging.getLogger(__name__)
@@ -23,4 +24,5 @@ class ClientError(BaseModel):
 @limiter.limit("10/minute")
 def report_client_error(request: Request, body: ClientError) -> None:
     # %r keeps line breaks from forging log entries.
+    usage.record("browser_error", body.page.split("?")[0] or "unknown", detail=body.message)
     logger.error("Browser crash on %r: %r at %r", body.page, body.message, body.where)

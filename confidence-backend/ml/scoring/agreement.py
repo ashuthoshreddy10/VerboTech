@@ -9,7 +9,10 @@ import numpy as np
 from scipy.stats import spearmanr
 
 LEVELS = 5
-MIN_ITEMS, MIN_GROUP = 50, 15
+# Below this many answers, each rated by two or more people, an agreement figure
+# is mostly noise, so none is given. A gap this wide between raters is a disagreement.
+MIN_ITEMS, MIN_RATERS, MIN_GROUP = 50, 2, 15
+DISAGREE = 2
 
 
 def weighted_kappa(a: Sequence[int], b: Sequence[int], levels: int = LEVELS) -> Optional[float]:
@@ -65,16 +68,25 @@ def compare(ai: Mapping[str, float], human: Mapping[str, float]) -> Dict[str, An
 
 
 def report(items: Sequence[Mapping[str, Any]], ratings: Sequence[Mapping[str, Any]], criteria: Sequence[str]) -> Dict[str, Any]:
-    """``items``: id, ai {criterion: 0-100}, group, condition. ``ratings``: item, rater, scores."""
+    """``items``: id, ai {criterion: 0-100}, group, condition. ``ratings``: item, rater, scores.
+
+    Only answers rated by at least two people count. A criterion without enough
+    of them reports how many it has and nothing else.
+    """
     out: Dict[str, Any] = {"items": len(items), "raters": len({r["rater"] for r in ratings}), "criteria": {}}
     for name in criteria:
         human: Dict[str, Dict[str, int]] = defaultdict(dict)
         for r in ratings:
             if name in r["scores"]:
                 human[r["item"]][r["rater"]] = r["scores"][name]
+        human = {item: v for item, v in human.items() if len(v) >= MIN_RATERS}
         average = {item: mean(v.values()) * 25.0 for item, v in human.items()}
         ai = {i["id"]: i["ai"][name] for i in items if (i.get("ai") or {}).get(name) is not None}
-        entry = {"human_agreement": rater_reliability(human), **compare(ai, average)}
+        n = len(set(ai) & set(average))
+        if n < MIN_ITEMS:
+            out["criteria"][name] = {"n": n, "enough": False}
+            continue
+        entry = {"enough": True, "human_agreement": rater_reliability(human), **compare(ai, average)}
         for field in ("group", "condition"):
             split = {}
             for value in sorted({i.get(field) or "" for i in items} - {""}):
@@ -88,5 +100,22 @@ def report(items: Sequence[Mapping[str, Any]], ratings: Sequence[Mapping[str, An
             # AI should be equally right about each of them.
             entry[f"{field}_bias_gap"] = max(biases) - min(biases) if len(biases) > 1 else None
         out["criteria"][name] = entry
-    out["enough"] = all(c["n"] >= MIN_ITEMS for c in out["criteria"].values()) and out["raters"] >= 2
+    out["enough"] = bool(out["criteria"]) and all(c["enough"] for c in out["criteria"].values())
     return out
+
+
+def disagreements(ratings: Sequence[Mapping[str, Any]], gap: int = DISAGREE) -> List[Dict[str, Any]]:
+    """Where people differ by ``gap`` levels or more, widest first.
+
+    Listed so somebody can look at the answer or the rubric. The ratings
+    themselves stay as they were given.
+    """
+    by: Dict[Tuple[str, str], Dict[str, int]] = defaultdict(dict)
+    for r in ratings:
+        for name, level in r["scores"].items():
+            by[(r["item"], name)][r["rater"]] = level
+    out = [
+        {"item": item, "criterion": name, "levels": dict(sorted(v.items())), "gap": max(v.values()) - min(v.values())}
+        for (item, name), v in by.items() if len(v) >= 2
+    ]
+    return sorted((d for d in out if d["gap"] >= gap), key=lambda d: (-d["gap"], d["item"], d["criterion"]))

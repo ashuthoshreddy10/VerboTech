@@ -55,7 +55,8 @@ def split_at(result: Dict[str, Any], at: Any) -> Optional[Dict[str, Any]]:
 
 
 def store_session(
-    user_id: str, result: Dict[str, Any], meta: Optional[Dict[str, Any]], duration_sec: float
+    user_id: str, result: Dict[str, Any], meta: Optional[Dict[str, Any]], duration_sec: float,
+    stream_id: Optional[str] = None,
 ) -> int:
     """Persist one scored session and return its id."""
     meta = meta if isinstance(meta, dict) else {}
@@ -83,6 +84,7 @@ def store_session(
             legacy_score=result.get("legacy_score"),
             delta_score=result.get("delta_score") or 0.0,
             source="server",
+            stream_id=stream_id,
             interview_id=_clip(meta.get("interview_id"), 64, "") or None,
             relevance_score=relevance,
             transcript=transcript.get("text") or "",

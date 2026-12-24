@@ -194,11 +194,13 @@ class TestMigrations(unittest.TestCase):
             for table in set(inspect(conn).get_table_names()) & {
                 "claims", "claim_links", "reasoning_graphs", "answer_arenas", "skill_mastery",
                 "training_runs", "behaviour_snapshots", "benchmark_items", "benchmark_ratings",
-                "feedback_events", "user_preferences",
+                "feedback_events", "user_preferences", "benchmark_assignments", "pilot_members",
+                "pilot_feedback", "usage_events",
             }:
                 conn.execute(text(f"DROP TABLE {table}"))
+            conn.execute(text("DROP INDEX uq_sessions_stream"))
             for table, column in (
-                ("sessions", "score_version"), ("sessions", "legacy_score"), ("sessions", "claims_checked"),
+                ("sessions", "stream_id"), ("sessions", "score_version"), ("sessions", "legacy_score"), ("sessions", "claims_checked"),
                 ("user_baselines", "score_version"),
                 ("session_feedbacks", "verified"), ("session_feedbacks", "score_version"),
             ):

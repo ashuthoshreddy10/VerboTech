@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import db as database  # noqa: E402
 import main  # noqa: E402
-from auth import AuthenticatedUser, get_current_user  # noqa: E402
+from auth import AuthenticatedUser, get_current_user, get_signed_in_user  # noqa: E402
 from insights import progress, recommendation, skill_summary  # noqa: E402
 from ml.llm.answer_coach import MOTIVE_GAP, gap_invented_motives, improve_answer, invented_numbers  # noqa: E402
 from ml.llm.assessment import _extract  # noqa: E402
@@ -147,6 +147,7 @@ class ApiCase(unittest.TestCase):
 
     def as_(self, user):
         main.app.dependency_overrides[get_current_user] = lambda: user
+        main.app.dependency_overrides[get_signed_in_user] = lambda: user
 
 
 class TestReports(ApiCase):

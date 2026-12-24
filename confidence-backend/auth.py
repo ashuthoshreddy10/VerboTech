@@ -14,12 +14,13 @@ WebSocket message - is ever trusted without that check.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from dataclasses import dataclass
 from typing import Optional
 
-from fastapi import Header, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import id_token as google_id_token
 
@@ -140,10 +141,14 @@ def _extract_bearer(header_value: Optional[str]) -> str:
     return token
 
 
-async def get_current_user(
+async def get_signed_in_user(
     request: Request, authorization: Optional[str] = Header(default=None)
 ) -> AuthenticatedUser:
     """FastAPI dependency: verifies the bearer token or raises 401.
+
+    Says who someone is, not whether they were invited. Only for the few routes
+    that must work for people without access: asking about access itself, and
+    taking one's own data out.
 
     Also stores the identity on ``request.state.user`` so the rate limiter's
     key function can key limits by user instead of by IP for authenticated
@@ -161,4 +166,15 @@ async def get_current_user(
         ) from err
 
     request.state.user = user
+    return user
+
+
+async def get_current_user(user: AuthenticatedUser = Depends(get_signed_in_user)) -> AuthenticatedUser:
+    """Signed in, and allowed to use the app. Every ordinary route uses this."""
+    import access
+
+    if access.invite_only():
+        got = await asyncio.to_thread(access.access_for, user)
+        if not got.allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, access.MESSAGES[got.reason or "not_invited"])
     return user

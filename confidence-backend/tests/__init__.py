@@ -9,6 +9,9 @@ import os
 for _name in ("NVIDIA_LLM_API_KEY", "LLM_API_KEY", "SENTRY_DSN", "ALERT_URL"):
     os.environ[_name] = ""
 os.environ["AUTO_BACKUP"] = "false"
+# The invitation gate has its own tests, which switch it on.
+os.environ["INVITE_ONLY"] = "false"
+os.environ["ADMIN_EMAILS"] = ""
 
 # notifications.py reads its keys once, when first imported, so they must be set
 # before any test module loads. A throwaway keypair, published here on purpose:

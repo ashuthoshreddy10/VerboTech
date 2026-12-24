@@ -258,17 +258,40 @@ class TestAgreement(unittest.TestCase):
         self.assertEqual(agreement.calibration_error([10, 90], [10, 90]), 0)
         self.assertEqual(agreement.calibration_error([10, 90], [30, 70]), 20)
 
-    def test_group_bias_is_about_error_not_ability(self):
+    @staticmethod
+    def _rated(count):
         items, ratings = [], []
-        for i in range(40):
+        for i in range(count):
             group, level = ("a", 1) if i % 2 else ("b", 3)
             level += (i // 2) % 2
             items.append({"id": str(i), "ai": {"relevance": level * 25.0 - (10 if group == "a" else 0)}, "group": group})
             ratings += [{"item": str(i), "rater": r, "scores": {"relevance": level}} for r in "xy"]
+        return items, ratings
+
+    def test_group_bias_is_about_error_not_ability(self):
+        items, ratings = self._rated(60)
         got = agreement.report(items, ratings, ["relevance"])
         self.assertAlmostEqual(got["criteria"]["relevance"]["group_bias_gap"], 10.0)
         self.assertEqual(got["criteria"]["relevance"]["human_agreement"], 1.0)
-        self.assertFalse(got["enough"], "40 answers are not enough")
+        self.assertTrue(got["enough"])
+
+    def test_no_figure_is_given_before_there_are_enough_ratings(self):
+        items, ratings = self._rated(49)
+        got = agreement.report(items, ratings, ["relevance"])
+        self.assertEqual(got["criteria"]["relevance"], {"n": 49, "enough": False})
+        self.assertFalse(got["enough"])
+        items, ratings = self._rated(60)
+        alone = [r for r in ratings if r["rater"] == "x"]
+        got = agreement.report(items, alone, ["relevance"])
+        self.assertEqual(got["criteria"]["relevance"], {"n": 0, "enough": False}, "one person is not agreement")
+
+    def test_disagreements_keep_what_each_person_gave(self):
+        got = agreement.disagreements([
+            {"item": "a", "rater": "R1", "scores": {"evidence": 0, "reasoning": 2}},
+            {"item": "a", "rater": "R2", "scores": {"evidence": 3, "reasoning": 3}},
+            {"item": "b", "rater": "R1", "scores": {"evidence": 4}},
+        ])
+        self.assertEqual(got, [{"item": "a", "criterion": "evidence", "levels": {"R1": 0, "R2": 3}, "gap": 3}])
 
 
 class TestBenchmarkApi(ApiCase):
@@ -279,19 +302,68 @@ class TestBenchmarkApi(ApiCase):
         with database.session_scope() as db:
             db.query(database.BenchmarkRating).delete()
             db.query(database.BenchmarkItem).delete()
+            db.query(database.BenchmarkAssignment).delete()
             db.add(database.BenchmarkItem(id="t1", dataset="t", question="Q", transcript="T", ai_scores_json='{"relevance": 99}'))
 
     def test_hidden_from_everyone_else(self):
         self.assertEqual(self.client.get("/api/benchmark/next").status_code, 404)
 
     def test_blind_and_once(self):
+        from jobs.benchmark import assign
         with patch.dict(os.environ, {"BENCHMARK_RATERS": self.ANA.uid}):
+            self.assertIsNone(self.client.get("/api/benchmark/next").json()["item"], "nothing assigned yet")
+            self.assertEqual(self.client.post("/api/benchmark/t1", json={"scores": self.SCORES}).status_code, 404)
+            self.assertEqual(assign(1), 1)
             got = self.client.get("/api/benchmark/next")
             self.assertNotIn("99", got.text, "raters must not see the AI's score")
             self.assertEqual(self.client.post("/api/benchmark/t1", json={"scores": {"relevance": 3}}).status_code, 422)
             self.assertEqual(self.client.post("/api/benchmark/t1", json={"scores": self.SCORES}).status_code, 201)
             self.assertEqual(self.client.post("/api/benchmark/t1", json={"scores": self.SCORES}).status_code, 409)
             self.assertIsNone(self.client.get("/api/benchmark/next").json()["item"])
+
+    def test_answers_are_shared_out_evenly_and_never_taken_back(self):
+        from jobs.benchmark import assign
+        with database.session_scope() as db:
+            for n in range(2, 7):
+                db.add(database.BenchmarkItem(id=f"t{n}", dataset="t", question="Q", transcript="T"))
+
+        def held():
+            with database.session_scope() as db:
+                return {(a.item_id, a.user_id) for a in db.query(database.BenchmarkAssignment).all()}
+
+        with patch.dict(os.environ, {"BENCHMARK_RATERS": "a,b,c"}):
+            self.assertEqual(assign(2), 12)
+            first = held()
+            self.assertEqual({sum(u == who for _, u in first) for who in "abc"}, {4})
+            self.assertEqual(assign(2), 0, "running it again changes nothing")
+        with patch.dict(os.environ, {"BENCHMARK_RATERS": "a"}), self.assertRaises(SystemExit):
+            assign(2)
+        self.assertEqual(held(), first)
+
+    def test_export_names_nobody_and_cannot_run_as_a_formula(self):
+        import csv
+        import tempfile
+        from jobs.benchmark import assign, export
+        with patch.dict(os.environ, {"BENCHMARK_RATERS": f"{self.ANA.uid},{self.BEN.uid}"}):
+            assign(2)
+            for who, relevance in ((self.ANA, 0), (self.BEN, 4)):
+                self.as_(who)
+                body = {"scores": {**self.SCORES, "relevance": relevance}, "note": "=1+1"}
+                self.assertEqual(self.client.post("/api/benchmark/t1", json=body).status_code, 201)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "r.csv")
+            self.assertEqual(export(path), 2)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            rows = list(csv.DictReader(text.splitlines()))
+            self.assertEqual({r["rater"] for r in rows}, {"R1", "R2"})
+            self.assertEqual(rows[0]["note"], "'=1+1")
+            self.assertEqual(rows[0]["ai_relevance"], "99")
+            self.assertNotIn(self.ANA.uid, text)
+            path = os.path.join(folder, "r.json")
+            export(path)
+            with open(path, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle)["disagreements"][0]["gap"], 4)
 
     def test_import_refuses_contact_details(self):
         import tempfile
