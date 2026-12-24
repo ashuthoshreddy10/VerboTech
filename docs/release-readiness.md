@@ -4,8 +4,9 @@ Checked on 24 December 2026, on one Windows PC. "Live" means the real language
 model and real speech recognition. "Tests" use a scripted model and prove only
 that the software behaves.
 
-**Verdict: ready for a small, invited test. Not ready for public launch or for
-any claim of accuracy.** The blockers are at the end.
+**Verdict: the software is ready for a small invited trial once the
+[hands-on checks](testing.md#checks-that-need-a-person) pass. Not ready for public
+launch or for any claim of accuracy.** The blockers are at the end.
 
 ## The ten features
 
@@ -26,13 +27,16 @@ any claim of accuracy.** The blockers are at the end.
 
 | Check | Result |
 |---|---|
-| Backend tests, SQLite | 366 of 366 |
-| Backend tests, PostgreSQL 19 | 365 of 365, run just before the last test was added. CI uses PostgreSQL 16 |
-| Website tests, with accessibility rules and contrast in both themes | 28 of 28 |
-| Live workflows through a running server | 13 of 13, over two runs. The claim memory steps ran separately because the test hit the recording limit |
-| Live checks of single AI calls | 31 of 32. The miss was a measured result labelled outcome instead of evidence. The check now accepts both and has not been rerun |
-| Recording through the site in a browser | Works, with a simulated microphone playing a computer voice |
-| Upgrade of a copy of the existing database | 68 sessions kept, scores unchanged |
+| Backend tests, SQLite | 388 of 388 |
+| Backend tests, PostgreSQL 19 | 388 of 388. CI uses PostgreSQL 16 |
+| Website tests, with accessibility rules and contrast in both themes | 29 of 29 |
+| Browser tests, real Chrome with a pretend microphone and a simulated server | 29 of 29 |
+| Every page in both themes, at computer and phone width, with accessibility rules | 100 views. Two problems found and fixed |
+| Live workflows through a running server | All 13 passed, but not in one run. With everything running at once the AI service timed out on one, and the three memory steps hit the recording limit; each passed when run alone |
+| Live checks of single AI calls | 32 of 32 |
+| Recording through the site against the real server, with the connection cut twice | The whole answer arrived, word for word the same as without the cut. Pretend microphone |
+| Upgrade of a copy of the existing database to version 0003 | 68 sessions kept, scores unchanged |
+| Previous version started on the upgraded database | Refuses to start, as expected. Roll back with the copy made before updating |
 | Upgrade from the old schema on PostgreSQL | Works |
 | `pip-audit`, `npm audit` | No known vulnerabilities |
 
@@ -53,7 +57,11 @@ These are a handful of answers written by us. They are not a benchmark.
 
 | Area | State |
 |---|---|
-| Sign-in | All 51 API operations tried without a valid login. Only `/`, `/health` and the browser error reporter answer |
+| Sign-in | All 59 API operations tried without a valid login. Only `/`, `/health` and the browser error reporter answer |
+| Invitations | On unless switched off. Not invited, removed and unconfirmed people are refused everywhere except export and deletion |
+| Retention | Fixed: expired transcripts were only erased in the Docker setup. The API now does it hourly |
+| Other sites | A foreign site gets no permission to read answers from the API; checked on a running server |
+| Secrets | No keys found in the whole Git history |
 | Ownership | Sessions, claims, exercises and ratings are filtered by the verified user; tested with a second user |
 | Test sign-in | The server now refuses to start with it outside a test environment |
 | Feedback | An AI score sent by the browser is ignored; checked live |
@@ -75,20 +83,44 @@ Pages for one person with 500 answers and 300 claims, on local PostgreSQL:
 | Language comparison | 8 s |
 | Arena | 22 s |
 
-- Speech recognition on the processor is the first limit: roughly one answer at a
-  time per worker. Add workers, or a hosted recogniser, before more users.
+- **People finishing together.** 20-second answers, real speech recognition, no AI
+  judge, one 14-thread PC, PostgreSQL. Everyone was scored, and the live meter never
+  fell behind.
+
+  | At once | Wait before | Wait now |
+  |---|---|---|
+  | 1 | 6 s | 6 s |
+  | 10, answers that end normally | 21 s | 16 s |
+  | 10, answers cut off mid-word | 78 s | 46 s |
+
+  An ending cut mid-word makes the recogniser retry. Three recordings are now
+  transcribed at once (`WHISPER_NUM_WORKERS`). With the AI judge, add about 5 s.
+- 420 page requests from 40 new accounts, 20 at once: 90 ms typical, 131 ms for the slowest
+  twentieth. Memory went from 426 to 470 MB over 16 recordings.
+- With Redis down, answers are scored in the API process. With the database down, pages
+  fail after 10 s with a clear error, and work again as soon as it returns.
 - A full report costs about 4 AI calls, plus 2 for the arena. These are waits, not
   computing, so the API can hold many. The provider's rate limit comes first.
-- No load test with many people at once was done on this version.
+- When many AI calls run at once, NVIDIA's service sometimes takes more than 35 s. The
+  answer is then scored on delivery only, or the exercise turn is left unjudged, and
+  the page says so.
 
 ## Known limits
 
 - The site is English only, apart from the language exercise.
 - Delivery measures were tuned on a few voices.
+- An answer to the wrong question can get quite different scores if judged twice. See
+  [scoring.md](scoring.md#the-same-answer-judged-twice).
 - Without the AI, delivery is still scored, content is not, and exercises finish
   without a result. The site says so each time.
 - The user's own microphone, Safari, Firefox and real phones were not tested on
   this version. Phone layout was checked in an emulated screen.
+
+## Before the trial
+
+Follow [invited-pilot-plan.md](invited-pilot-plan.md). Nothing on a real microphone,
+phone, Safari or Firefox has been tested, and the public address through Tailscale has
+never been opened.
 
 ## Before public launch
 

@@ -49,9 +49,7 @@ VerboTech follows a culture of clean code, clear architectural intent, and colla
 
 ## Testing and Validation
 
-- Run frontend `npm run lint` and unit tests if available.
-- Run backend linting and validation with your preferred Python tooling.
-- Test WebSocket paths and REST endpoints locally.
+See [testing.md](testing.md). Run all of it except the live AI checks before a pull request.
 
 ## Issue Reporting
 

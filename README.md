@@ -226,11 +226,19 @@ job, and the SPA behind nginx on `http://localhost:8080`. Compose refuses to
 start without `POSTGRES_PASSWORD` rather than booting a blank-password
 database.
 
+### Invited trial
+
+The server admits only invited people unless `INVITE_ONLY=false`. For local work set
+`ENVIRONMENT=development`, or put your own address in `ADMIN_EMAILS`. See
+[docs/invited-pilot-plan.md](docs/invited-pilot-plan.md).
+
 ### Testing
+
+Details: [docs/testing.md](docs/testing.md).
 
 ```bash
 ./run_tests.sh                                # backend, about a minute
-cd confidence-speaker && npm run lint && npm test && npm run build
+cd confidence-speaker && npm run lint && npm test && npm run test:browser && npm run build
 ```
 
 The backend suite covers VAD and ASR behavior, the scoring pipeline, auth, rate limiting,

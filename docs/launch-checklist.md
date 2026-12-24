@@ -1,5 +1,7 @@
 # Launch Checklist
 
+For the invited trial, use [invited-pilot-plan.md](invited-pilot-plan.md) instead.
+
 What the code cannot do for you. Work through it before taking real users.
 
 ## Must be done

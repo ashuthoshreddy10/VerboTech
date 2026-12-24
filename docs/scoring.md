@@ -72,14 +72,29 @@ least 5 answers, at least 3 of that kind, and a permutation test (or Kendall's
 test for trends) with p at most 0.10. That is a loose threshold for a hint, so
 each one is shown with its sample size and confidence.
 
+## The same answer, judged twice
+
+On 24 December 2026 one answer was judged repeatedly by the live model. Against a
+question it fits, relevance was 90 to 95 in all 6 tries. Against a question it does
+not fit, it was 10 in 7 of 8 tries and 40 in the other, which moved the total from
+29 to 58. When relevance is what limits a score, the range shown is therefore wider
+(`answer_range` in `workers/tasks.py`). This is one answer, not a study of
+reliability.
+
 ## Checking against people
 
 ```bash
 python -m jobs.benchmark import evals/benchmark_items.json
 python -m jobs.benchmark score
-# people named in BENCHMARK_RATERS rate at /benchmark
+python -m jobs.benchmark assign --per-answer 2   # to people invited as raters
+python -m jobs.benchmark status                  # they rate at /benchmark
 python -m jobs.benchmark report
+python -m jobs.benchmark export ratings.csv      # or .json
 ```
+
+Raters never see an AI score, a name or each other's ratings. Below 50 answers with
+two raters each, the report gives counts and no agreement figures. It also lists
+answers where two people differ by two levels or more.
 
 The report gives agreement between raters (weighted kappa and reliability),
 agreement between the AI and people, calibration error, and bias by group and

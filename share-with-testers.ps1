@@ -44,8 +44,16 @@ $env:HOST = "127.0.0.1"          # reachable through the tunnel, not from the lo
 $env:PORT = "$port"
 $env:RELOAD = "false"
 $env:REQUIRE_CONSENT = "true"
+$env:INVITE_ONLY = "true"         # only people invited to the trial can use it
 $env:CORS_ALLOW_ORIGINS = $Site
 $env:AUTH_DEV_BYPASS_TOKEN = ""  # the test sign-in must never work here
+
+# With nobody invited and nobody able to invite, the site would turn everyone away.
+Push-Location $backend
+try { $trial = & $python -m jobs.pilot list | Out-String } finally { Pop-Location }
+if ($trial -match "ADMIN_EMAILS is empty" -and $trial -notmatch "(?m)\b(joined|invited)\s*$") {
+    Stop-WithHelp "Nobody can use the trial yet. Add a line ADMIN_EMAILS=your sign-in email to confidence-backend\.env, then run this again."
+}
 
 # Keep the PC awake while this window is open. The screen may still turn off.
 Add-Type -Namespace VerboTech -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'

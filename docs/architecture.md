@@ -60,6 +60,17 @@ are stored, so opening a report again costs nothing. Schema changes are Alembic
 migrations in `migrations/versions/`, applied at startup under a lock. Details:
 [interview-intelligence.md](interview-intelligence.md).
 
+### Invited trial and recovery
+
+- **Access.** `auth.py` verifies the token, then `access.py` checks the invitation.
+  `routes/pilot.py` holds invitations, feedback and the health page.
+- **A dropped connection.** The browser keeps the recording in memory and sends all of
+  it again on each new connection. The stream id is stored with the session under a
+  unique index, so one recording cannot be scored into two sessions.
+- **Queue down.** If Redis does not answer, the API scores in its own process and
+  counts rate limits in memory.
+- **Retention.** The API erases expired transcripts hourly, with or without Docker.
+
 ## Folder Structure Explanation
 
 The current repository is intentionally segmented for maintainability and future production hardening.

@@ -74,8 +74,23 @@ was unavailable and library questions were used instead.
 | `DELETE /api/training/{id}` | 30 | Delete |
 
 A recorded answer must carry `question_id` `{run id}:{turn}`, or it is refused.
-`GET /api/benchmark/next` and `POST /api/benchmark/{item}` exist only for accounts
-in `BENCHMARK_RATERS`; everyone else gets `404`. See [scoring.md](scoring.md).
+`GET /api/benchmark/next` and `POST /api/benchmark/{item}` exist only for raters,
+and only for the answers assigned to them; everyone else gets `404`. See
+[scoring.md](scoring.md).
+
+## Invited trial
+
+When the trial is on, everything except the first row and the account routes for
+export and deletion answers `403` to people who are not invited.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/pilot/access` | Whether the caller may use the app, and why not |
+| `GET`, `POST /api/pilot/feedback` | Read (admin) or send feedback |
+| `GET`, `POST /api/pilot/members`, `POST /api/pilot/members/remove` | Admin: see, invite, remove |
+| `GET /api/pilot/health` | Admin: counts, waits and failures. No answers or scores |
+
+Admin routes answer `404` to everyone else.
 
 ## Groups
 
@@ -130,10 +145,18 @@ With `REQUIRE_CONSENT=true` the stream refuses to start until consent is given.
 
 5. The server sends `analysis_started`, then the scored result.
 
+**After a dropped connection**, connect again with the same `session_id`, say
+`hello`, and send the whole recording from the start: each connection begins with an
+empty buffer. If the drop came after `finish`, ask
+`GET /api/recordings/{session_id}`, which answers `working`, `done` with the stored
+session, or `unknown`. A recording is scored once; finishing it twice returns
+`already_sent`.
+
 | Close code | Meaning |
 |---|---|
 | `4401` | Missing or invalid token |
 | `4403` | Consent has not been given |
+| `4410` | Not invited, or no longer |
 | `4429` | Too many streams for this account |
 
 `tests/test_stream_e2e.py` is a complete working client.

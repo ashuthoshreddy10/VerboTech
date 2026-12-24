@@ -89,6 +89,17 @@ absent from `.env.example` so it cannot be copied into a real deployment by
 accident, and **the server refuses to start with it** unless `ENVIRONMENT` is
 `test` or `development`. Unset counts as production.
 
+### Invitations (implemented)
+
+`access.py` decides who may use the app, on every request and when a recording
+starts. It is on unless switched off, so a forgotten setting closes the site and
+does not open it. Only a confirmed email address counts. Someone with an unconfirmed
+address is told to confirm it, never whether that address was invited. People whose
+access ended can still export and delete their data.
+
+`usage.py` keeps counts, outcomes and waiting times for 90 days: no answers,
+questions or scores. They are part of a person's export and deletion.
+
 ### Feedback integrity
 
 `POST /api/feedback` accepts only a rating of the caller's own stored session. The
@@ -101,9 +112,14 @@ kept in `feedback_events`, and one person's share of calibration is capped.
   foreign frames and `<base>` changes. Limiting script sources has to be tried
   with real Google sign-in first, or it can lock everyone out.
 - An independent penetration test.
-
-- Revocation checks: a token stays valid for up to an hour after a user is
-  disabled. The Admin SDK's `check_revoked` would close that window.
+- A sign-in token stays valid for up to an hour after a Firebase account is
+  disabled. Removing the person from the trial works on their next request; a
+  recording already running can go on for up to 15 minutes.
+- Limits on open streams are counted per server process.
+- The camera feature loads its code from jsDelivr and its model from Google, so
+  those companies see the visitor's network address when it is used.
+- An early database with 3 sessions is still in the public Git history. Removing it
+  means rewriting history.
 
 ## Worker and Queue Security
 
