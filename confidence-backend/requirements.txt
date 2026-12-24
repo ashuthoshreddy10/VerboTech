@@ -24,6 +24,8 @@ websockets==17.0.1
 
 # --- Persistence -------------------------------------------------------------
 SQLAlchemy==2.0.48
+# Schema migrations, applied at startup by db.init_db.
+alembic==1.20.1
 # PostgreSQL driver. Installed unconditionally so that pointing DATABASE_URL at
 # Postgres needs no rebuild, and so a deployment cannot reach production having
 # only ever exercised SQLite. The binary wheel needs no local libpq.

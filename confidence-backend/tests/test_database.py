@@ -114,7 +114,7 @@ class TestTimestampsAreTimezoneAware(unittest.TestCase):
 
 
 class TestAdditiveMigration(unittest.TestCase):
-    """``create_all`` never adds a column to a table that already exists."""
+    """Databases older than the first migration can be missing columns."""
 
     def test_a_dropped_column_is_restored(self):
         init_db()
@@ -153,6 +153,73 @@ class TestAdditiveMigration(unittest.TestCase):
         )
 
 
+class TestMigrations(unittest.TestCase):
+    """Run against a scratch file: these need a database in a known old state."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from sqlalchemy import create_engine
+
+        handle, self.path = tempfile.mkstemp(suffix=".db")
+        os.close(handle)
+        self.engine = create_engine(f"sqlite:///{self.path}")
+
+    def tearDown(self):
+        import os
+
+        self.engine.dispose()
+        os.unlink(self.path)
+
+    def _migrate(self):
+        with self.engine.connect() as connection:
+            db_module.migrate(connection)
+            connection.commit()
+
+    def test_an_empty_database_matches_the_models(self):
+        from alembic.autogenerate import compare_metadata
+        from alembic.migration import MigrationContext
+
+        self._migrate()
+        with self.engine.connect() as connection:
+            diff = compare_metadata(MigrationContext.configure(connection), Base.metadata)
+        self.assertEqual(diff, [], "a model changed without a migration")
+
+    def test_a_database_from_before_migrations_keeps_its_rows(self):
+        self._migrate()
+        with self.engine.begin() as conn:
+            # Back to the old shape: no version record, no new columns.
+            conn.execute(text("DROP TABLE alembic_version"))
+            conn.execute(text("DROP TABLE questions"))
+            for table in set(inspect(conn).get_table_names()) & {
+                "claims", "claim_links", "reasoning_graphs", "answer_arenas", "skill_mastery",
+                "training_runs", "behaviour_snapshots", "benchmark_items", "benchmark_ratings",
+                "feedback_events", "user_preferences",
+            }:
+                conn.execute(text(f"DROP TABLE {table}"))
+            for table, column in (
+                ("sessions", "score_version"), ("sessions", "legacy_score"), ("sessions", "claims_checked"),
+                ("user_baselines", "score_version"),
+                ("session_feedbacks", "verified"), ("session_feedbacks", "score_version"),
+            ):
+                conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
+            conn.execute(text(
+                "INSERT INTO sessions (id, user_id, confidence_score, source) VALUES (1, 'a', 71.5, 'server')"
+            ))
+            conn.execute(text(
+                "INSERT INTO session_feedbacks (session_id, user_id, ai_score, perceived_score) "
+                "VALUES (1, 'a', 72, 60), (1, 'b', 72, 0), (1, 'a', 5, 100)"
+            ))
+        self._migrate()
+        self._migrate()  # idempotent
+        with self.engine.connect() as conn:
+            row = conn.execute(text("SELECT confidence_score, legacy_score, score_version FROM sessions")).one()
+            verified = conn.execute(text("SELECT verified FROM session_feedbacks ORDER BY id")).scalars().all()
+            self.assertIn("questions", inspect(conn).get_table_names())
+        self.assertEqual(tuple(row), (71.5, 71.5, 1))
+        self.assertEqual([bool(v) for v in verified], [True, False, False], "only the owner's real score counts")
+
+
 class TestStartupCollision(unittest.TestCase):
     """The API and workers can all create the schema at the same moment."""
 
@@ -163,7 +230,7 @@ class TestStartupCollision(unittest.TestCase):
 
         clash = OperationalError("CREATE TABLE", {}, Exception("already exists"))
         with patch.object(db.time, "sleep"), patch.object(
-            db.Base.metadata, "create_all", side_effect=[clash] * failures + [None]
+            db, "migrate", side_effect=[clash] * failures + [None]
         ) as create:
             db.init_db()
         return create.call_count

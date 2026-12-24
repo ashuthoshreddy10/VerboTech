@@ -132,6 +132,13 @@ class SessionData(Base):
     # next to the score is what makes fitting modality weights possible later.
     skills_json = Column(Text)
     report_json = Column(Text)
+    # Which algorithm produced confidence_score. Scores from different versions
+    # are never averaged together; legacy_score keeps version 1 alongside, so
+    # progress across the change stays visible.
+    score_version = Column(Integer, default=1)
+    legacy_score = Column(Float)
+    # Looked for claims in this answer already, even if there were none.
+    claims_checked = Column(Boolean, default=False)
 
 
 class InterviewPlan(Base):
@@ -191,6 +198,8 @@ class UserBaseline(Base):
 
     user_id = Column(String, primary_key=True, index=True)
     baseline_score = Column(Float)
+    # The scale baseline_score is on. A new scoring version starts a new one.
+    score_version = Column(Integer, default=1)
     acoustic_centroid = Column(String)  # JSON encoded list of floats
     vision_centroid = Column(String)  # JSON encoded list of floats
     updated_at = Column(UtcDateTime, default=_utcnow, onupdate=_utcnow)
@@ -206,6 +215,171 @@ class SessionFeedback(Base):
     ai_score = Column(Float)
     user_correction = Column(String)
     timestamp = Column(UtcDateTime, default=_utcnow)
+    # True only when ai_score was read from our own scored session. Calibration
+    # ignores everything else.
+    verified = Column(Boolean, default=False)
+    score_version = Column(Integer, default=1)
+
+
+class FeedbackEvent(Base):
+    """Append-only trail of every rating, including ones later replaced."""
+
+    __tablename__ = "feedback_events"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String, index=True, nullable=False)
+    session_id = Column(Integer, index=True)
+    perceived_score = Column(Float)
+    ai_score = Column(Float)
+    outcome = Column(String, nullable=False)  # recorded | replaced | rejected_*
+    created_at = Column(UtcDateTime, default=_utcnow)
+
+
+class UserPreference(Base):
+    """Data-handling choices. A missing row means the defaults."""
+
+    __tablename__ = "user_preferences"
+
+    user_id = Column(String, primary_key=True)
+    allow_visual = Column(Boolean, default=True, nullable=False)
+    remember_claims = Column(Boolean, default=True, nullable=False)
+    # Null follows the server's own limit; a person may only shorten it.
+    retention_days = Column(Integer)
+    updated_at = Column(UtcDateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ReasoningGraph(Base):
+    __tablename__ = "reasoning_graphs"
+
+    id = Column(Integer, primary_key=True)
+    session_id = Column(Integer, unique=True, index=True, nullable=False)
+    user_id = Column(String, index=True, nullable=False)
+    rubric = Column(String, nullable=False)
+    prompt_version = Column(String, nullable=False)
+    model = Column(String)
+    graph_json = Column(Text, nullable=False)
+    created_at = Column(UtcDateTime, default=_utcnow)
+
+
+class Claim(Base):
+    """Something the person said about their own experience, and where."""
+
+    __tablename__ = "claims"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String, index=True, nullable=False)
+    session_id = Column(Integer, index=True, nullable=False)
+    kind = Column(String, nullable=False)
+    subject = Column(String, nullable=False)
+    statement = Column(Text, nullable=False)
+    quote = Column(Text, nullable=False)  # verbatim from the transcript
+    confidence = Column(Float, nullable=False)
+    status = Column(String, default="active", nullable=False)  # active | superseded
+    clarification = Column(Text)
+    created_at = Column(UtcDateTime, default=_utcnow, index=True)
+
+
+class ClaimLink(Base):
+    """How a later claim relates to an earlier one."""
+
+    __tablename__ = "claim_links"
+    __table_args__ = (UniqueConstraint("earlier_id", "later_id", name="uq_claim_link"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String, index=True, nullable=False)
+    earlier_id = Column(Integer, index=True, nullable=False)
+    later_id = Column(Integer, index=True, nullable=False)
+    relation = Column(String, nullable=False)
+    explanation = Column(Text)
+    question = Column(Text)
+    confidence = Column(Float, nullable=False)
+    status = Column(String, default="open", nullable=False)  # open | clarified | dismissed
+    clarification = Column(Text)
+    created_at = Column(UtcDateTime, default=_utcnow)
+    resolved_at = Column(UtcDateTime)
+
+
+class AnswerArena(Base):
+    """Alternative versions of one answer, judged beside the original."""
+
+    __tablename__ = "answer_arenas"
+
+    session_id = Column(Integer, primary_key=True, autoincrement=False)
+    user_id = Column(String, index=True, nullable=False)
+    result_json = Column(Text, nullable=False)
+    created_at = Column(UtcDateTime, default=_utcnow)
+
+
+class SkillMastery(Base):
+    """A provisional ability estimate, always stored with its uncertainty."""
+
+    __tablename__ = "skill_mastery"
+    __table_args__ = (UniqueConstraint("user_id", "skill", name="uq_skill_mastery"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String, index=True, nullable=False)
+    skill = Column(String, nullable=False)
+    mean = Column(Float, nullable=False)
+    variance = Column(Float, nullable=False)
+    observations = Column(Integer, default=0, nullable=False)
+    updated_at = Column(UtcDateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class TrainingRun(Base):
+    """One guided exercise: recovery, ladder, transfer, zero-cue or bilingual."""
+
+    __tablename__ = "training_runs"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(String, index=True, nullable=False)
+    kind = Column(String, index=True, nullable=False)
+    status = Column(String, default="active", nullable=False)  # active | done | abandoned
+    config_json = Column(Text, nullable=False)
+    turns_json = Column(Text, nullable=False)
+    result_json = Column(Text)
+    # Bumped on every write, so two tabs cannot both answer the same turn.
+    revision = Column(Integer, default=0, nullable=False)
+    created_at = Column(UtcDateTime, default=_utcnow, index=True)
+    finished_at = Column(UtcDateTime)
+
+
+class BehaviourSnapshot(Base):
+    """The measurable habits in one answer. Numbers and short phrases only."""
+
+    __tablename__ = "behaviour_snapshots"
+
+    session_id = Column(Integer, primary_key=True, autoincrement=False)
+    user_id = Column(String, index=True, nullable=False)
+    category = Column(String)
+    features_json = Column(Text, nullable=False)
+    created_at = Column(UtcDateTime, default=_utcnow, index=True)
+
+
+class BenchmarkItem(Base):
+    """An anonymous answer for people to score. Never a user's own session."""
+
+    __tablename__ = "benchmark_items"
+
+    id = Column(String, primary_key=True)
+    dataset = Column(String, index=True, nullable=False)
+    question = Column(Text, nullable=False)
+    transcript = Column(Text, nullable=False)
+    language_group = Column(String)
+    condition = Column(String)
+    ai_scores_json = Column(Text)
+    score_version = Column(Integer)
+    created_at = Column(UtcDateTime, default=_utcnow)
+
+
+class BenchmarkRating(Base):
+    __tablename__ = "benchmark_ratings"
+    __table_args__ = (UniqueConstraint("item_id", "user_id", name="uq_benchmark_rating"),)
+
+    id = Column(Integer, primary_key=True)
+    item_id = Column(String, index=True, nullable=False)
+    user_id = Column(String, index=True, nullable=False)  # the rater
+    scores_json = Column(Text, nullable=False)
+    created_at = Column(UtcDateTime, default=_utcnow)
 
 
 class PushSubscription(Base):
@@ -294,9 +468,8 @@ _SESSION_ADDED_COLUMNS = {
 def run_safe_migrations() -> None:
     """Add columns introduced by later releases without dropping user data.
 
-    ``create_all`` creates missing *tables* but never adds a column to a table
-    that already exists, so without this an upgraded deployment starts and
-    then fails on the first query touching a newer column.
+    Only for databases older than the first migration, which can be missing any
+    of these. Everything newer belongs in ``migrations/versions``.
 
     Introspection goes through SQLAlchemy's inspector rather than SQLite's
     ``PRAGMA table_info``, so the same additive step runs on PostgreSQL. The
@@ -306,7 +479,7 @@ def run_safe_migrations() -> None:
     try:
         inspector = inspect(engine)
         if "sessions" not in inspector.get_table_names():
-            return  # a fresh database; create_all has already made it correctly
+            return  # a fresh database; the migrations create it
 
         existing = {column["name"] for column in inspector.get_columns("sessions")}
         missing = {
@@ -397,17 +570,54 @@ def seed_questions(path: str = QUESTIONS_SEED_PATH) -> int:
     return inserted
 
 
-def init_db() -> None:
-    """Create tables and apply additive migrations. Safe to call repeatedly.
+MIGRATIONS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations")
+# Any fixed number: it only has to be the same in every process.
+_MIGRATION_LOCK = 7236101
 
-    The API and each worker all call this as they start. On an empty database
-    two of them can try to create the same table, and one is refused; by the
-    next attempt the other has finished.
+
+def migrate(connection) -> None:
+    """Bring the schema to the newest migration on ``connection``.
+
+    Databases created before migrations existed have most of the baseline tables
+    but no version record. The baseline skips what it finds, so they are adopted
+    rather than rebuilt.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config()
+    config.set_main_option("script_location", MIGRATIONS_PATH.replace("%", "%%"))
+    config.attributes["connection"] = connection
+
+    command.upgrade(config, "head")
+
+
+def init_db() -> None:
+    """Create or upgrade the schema. Safe to call repeatedly.
+
+    The API and each worker all call this as they start. PostgreSQL serialises
+    them with an advisory lock; on SQLite the loser of a collision retries.
     """
     for attempts_left in (2, 1, 0):
         try:
-            Base.metadata.create_all(bind=engine)
             run_safe_migrations()
+            with engine.connect() as connection:
+                postgres = connection.dialect.name == "postgresql"
+                if postgres:
+                    connection.execute(
+                        text("SELECT pg_advisory_lock(:key)"), {"key": _MIGRATION_LOCK}
+                    )
+                    connection.commit()
+                try:
+                    migrate(connection)
+                    connection.commit()
+                finally:
+                    if postgres:
+                        connection.rollback()
+                        connection.execute(
+                            text("SELECT pg_advisory_unlock(:key)"), {"key": _MIGRATION_LOCK}
+                        )
+                        connection.commit()
             seed_questions()
             break
         except SQLAlchemyError:
