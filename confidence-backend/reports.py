@@ -10,7 +10,8 @@ import json
 import logging
 from typing import Any, Dict, Optional
 
-from db import SessionData, session_scope
+from db import BehaviourSnapshot, SessionData, session_scope
+from intelligence.twin import features
 
 logger = logging.getLogger(__name__)
 
@@ -29,11 +30,28 @@ _REPORT_KEYS = (
     "evidence",
     "metrics",
     "expression_profile",
+    "score_version",
+    "score_range",
+    "legacy_score",
+    "readiness",
+    "answer_evidence",
+    "split",
 )
 
 
 def _clip(value: Any, limit: int, default: str) -> str:
     return (str(value).strip()[:limit] if value else "") or default
+
+
+def split_at(result: Dict[str, Any], at: Any) -> Optional[Dict[str, Any]]:
+    """What was said before and after an interruption, from word timings."""
+    words = (result.get("transcript") or {}).get("words")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not words:
+        return None
+    timed = [w for w in words if isinstance(w, dict) and w.get("start") is not None]
+    before = " ".join(str(w.get("word")) for w in timed if w["start"] < at)
+    after = " ".join(str(w.get("word")) for w in timed if w["start"] >= at)
+    return {"at": round(float(at), 1), "before": before, "after": after} if after.strip() else None
 
 
 def store_session(
@@ -46,19 +64,23 @@ def store_session(
     speech = metrics.get("speech") or {}
     relevance = (metrics.get("relevance") or {}).get("relevance_score")
     ratio = speech.get("speech_ratio")
+    result["split"] = split_at(result, meta.get("interrupted_at"))
+    category = _clip(meta.get("category"), 60, "general")
 
     with session_scope() as db:
         row = SessionData(
             user_id=user_id,
             question_id=_clip(meta.get("question_id"), 128, "custom"),
             scenario_title=_clip(meta.get("title"), 500, "Practice session"),
-            category=_clip(meta.get("category"), 60, "general"),
+            category=category,
             difficulty=_clip(meta.get("difficulty"), 40, "medium"),
             mode=result.get("mode") or "voice",
             duration=int(round(duration_sec)),
             silence_count=int(speech.get("pause_count") or 0),
             silence_ratio=max(0.0, min(1.0, 1.0 - ratio)) if ratio is not None else 0.0,
             confidence_score=result.get("communication_score"),
+            score_version=result.get("score_version") or 1,
+            legacy_score=result.get("legacy_score"),
             delta_score=result.get("delta_score") or 0.0,
             source="server",
             interview_id=_clip(meta.get("interview_id"), 64, "") or None,
@@ -71,6 +93,12 @@ def store_session(
         )
         db.add(row)
         db.flush()
+        db.add(
+            BehaviourSnapshot(
+                session_id=row.id, user_id=user_id, category=category,
+                features_json=json.dumps(features(result, duration_sec)),
+            )
+        )
         return row.id
 
 

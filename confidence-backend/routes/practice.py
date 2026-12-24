@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from auth import AuthenticatedUser, get_current_user
 from db import InterviewPlan, Question, SessionData, as_utc, get_db
 from insights import recommendation, skill_summary
+from intelligence.service import forget_answer
 from ml.llm.answer_coach import improve_answer
 from ml.llm.interview_plan import generate_questions
 from rate_limit import limiter
@@ -207,6 +208,7 @@ def delete_report(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> Dict[str, str]:
+    forget_answer(db, user.uid, session_id)
     deleted = (
         db.query(SessionData)
         .filter(SessionData.id == session_id, SessionData.user_id == user.uid)

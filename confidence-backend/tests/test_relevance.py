@@ -28,7 +28,7 @@ os.environ.setdefault("FIREBASE_PROJECT_ID", "test-project")
 
 import workers.tasks as tasks  # noqa: E402
 from db import init_db  # noqa: E402
-from ml.llm.assessment import AnswerAssessment, _extract, _truncate_middle  # noqa: E402
+from ml.llm.assessment import RUBRIC_SKILLS, AnswerAssessment, _extract, _truncate_middle  # noqa: E402
 
 QUESTION = "What is your biggest weakness?"
 
@@ -221,7 +221,12 @@ class TestRelevanceAffectsScore(unittest.TestCase):
     def _score(self, transcript: str, question: str, relevance, user: str):
         """Run the scorer with the ASR and the LLM assessment both stubbed."""
         assessment = (
-            AnswerAssessment(relevance=relevance, reason="stub", critique="stub critique")
+            AnswerAssessment(
+                relevance=relevance, reason="stub", critique="stub critique",
+                # Everything except relevance is good, as in a well-told answer
+                # to some other question.
+                rubric={name: 90.0 for name in RUBRIC_SKILLS},
+            )
             if relevance is not None
             else None
         )

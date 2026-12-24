@@ -22,11 +22,16 @@ def parse_object(raw: str) -> Optional[Dict[str, Any]]:
     match = re.search(r"\{.*\}", cleaned, re.DOTALL)
     if not match:
         return None
-    try:
-        payload = json.loads(match.group(0))
-    except ValueError:
-        return None
-    return payload if isinstance(payload, dict) else None
+    # Models sometimes forget the last closing brace or two of a nested object.
+    # Only repaired when the reply ends there; one cut off mid-sentence fails.
+    finished = cleaned.rstrip("` \n").endswith("}")
+    for missing in ("", "}", "}}") if finished else ("",):
+        try:
+            payload = json.loads(match.group(0) + missing)
+        except ValueError:
+            continue
+        return payload if isinstance(payload, dict) else None
+    return None
 
 
 async def ask_json(

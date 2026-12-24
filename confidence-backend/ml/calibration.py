@@ -40,17 +40,23 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
+from ml.scoring.readiness import SCORE_VERSION
+
 logger = logging.getLogger(__name__)
 
 CALIBRATION_PATH = os.getenv(
     "CALIBRATION_MODEL_PATH",
-    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "calibration.joblib"),
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), f"calibration_v{SCORE_VERSION}.joblib"),
 )
 
 # A one-dimensional monotonic fit needs far less data than a weighting model,
 # but not this little: under a couple of hundred ratings the curve is chasing
 # individual opinions.
 CALIBRATION_MIN_SAMPLES = int(os.getenv("CALIBRATION_MIN_SAMPLES", "200"))
+
+# One person can count at most this many times, so nobody can bend everyone's
+# scores by rating their own answers over and over.
+CALIBRATION_MAX_PER_USER = int(os.getenv("CALIBRATION_MAX_PER_USER", "5"))
 
 # Held-out share used to decide whether the fit beats doing nothing.
 HOLDOUT_FRACTION = 0.25
@@ -68,17 +74,34 @@ _cache_loaded = False
 
 
 def load_pairs() -> List[Tuple[float, float]]:
-    """Every ``(raw score, perceived score)`` pair users have given us."""
+    """Trusted ``(raw score, perceived score)`` pairs for the current scoring.
+
+    Self-ratings are opinions, not ground truth, and this only ever adjusts the
+    scale. A rating counts when its AI score was read from our own record of a
+    session its author owns (``verified``), it is on the current scoring
+    version, and it is among that person's latest few.
+    """
     from db import SessionFeedback, session_scope
 
     with session_scope() as db:
         rows = (
-            db.query(SessionFeedback.ai_score, SessionFeedback.perceived_score)
-            .filter(SessionFeedback.ai_score.isnot(None))
-            .filter(SessionFeedback.perceived_score.isnot(None))
+            db.query(SessionFeedback.user_id, SessionFeedback.ai_score, SessionFeedback.perceived_score)
+            .filter(
+                SessionFeedback.verified.is_(True),
+                SessionFeedback.score_version == SCORE_VERSION,
+                SessionFeedback.ai_score.isnot(None),
+                SessionFeedback.perceived_score.isnot(None),
+            )
+            .order_by(SessionFeedback.id.desc())
             .all()
         )
-    return [(float(a), float(p)) for a, p in rows if 0.0 <= a <= 100.0 and 0.0 <= p <= 100.0]
+    counts: Dict[str, int] = {}
+    pairs = []
+    for user_id, ai, perceived in rows:
+        counts[user_id] = counts.get(user_id, 0) + 1
+        if counts[user_id] <= CALIBRATION_MAX_PER_USER and 0.0 <= ai <= 100.0 and 0.0 <= perceived <= 100.0:
+            pairs.append((float(ai), float(perceived)))
+    return pairs
 
 
 def fit_calibration(save: bool = True) -> Dict[str, Any]:

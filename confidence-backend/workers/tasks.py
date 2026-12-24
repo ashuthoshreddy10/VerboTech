@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from db import UserBaseline, session_scope
+from ml.scoring.readiness import SCORE_VERSION, score_answer, score_range
 from ml.asr.factory import get_asr_provider
 from ml.vad.service import get_speech_detector
 from workers.celery_app import celery_app
@@ -248,23 +249,50 @@ def skill_scores(
 
 
 def _update_baseline(user_id: str, score: float, is_onboarding: bool) -> float:
-    """Store or compare against the user's personal baseline score."""
+    """Store or compare against the user's personal baseline score.
+
+    A baseline belongs to one scoring version: comparing across versions would
+    show a change that came from us and not from the speaker.
+    """
     target_user = user_id if user_id and user_id != "anonymous" else "guest"
     try:
         with session_scope() as db:
             baseline = (
                 db.query(UserBaseline).filter(UserBaseline.user_id == target_user).first()
             )
-            if is_onboarding or baseline is None:
+            if is_onboarding or baseline is None or (baseline.score_version or 1) != SCORE_VERSION:
                 if baseline is None:
                     baseline = UserBaseline(user_id=target_user)
                     db.add(baseline)
                 baseline.baseline_score = score
+                baseline.score_version = SCORE_VERSION
                 return 0.0
             return score - (baseline.baseline_score or 70.0)
     except Exception:
         logger.exception("Baseline lookup failed for user %s", target_user)
         return 0.0
+
+
+@celery_app.task(name="transcribe_other_language")
+def transcribe_other_language(audio_hex: str, language: str) -> Dict[str, Any]:
+    """Words only, for the first half of the bilingual exercise.
+
+    Nothing is scored: every measure in this module was built for English, and
+    applying it to Telugu would produce confident nonsense.
+    """
+    from ml.asr.local_whisper import multilingual_provider
+
+    audio = bytes.fromhex(audio_hex)
+    samples = np.frombuffer(audio[: len(audio) - len(audio) % 4], dtype="<f4")
+    if samples.size < MIN_ANALYSABLE_SAMPLES or not get_speech_detector().detect_session_speech(samples)["speech_present"]:
+        return {"valid": False, "status": "insufficient_speech", "transcript": {"text": ""}}
+    transcript = _run_async(multilingual_provider(language).transcribe(audio, sample_rate=SAMPLE_RATE))
+    text = transcript.text.strip()
+    return {
+        "valid": False,  # there is no score, so nothing may treat it as one
+        "status": "transcribed" if text else "transcription_failed",
+        "transcript": {"text": text, "language": language},
+    }
 
 
 @celery_app.task(name="process_multimodal_session")
@@ -448,7 +476,7 @@ def process_multimodal_session(
 
         rubric = dict(assessment.rubric) if assessment else {}
 
-        # 5. Renormalise weights over the modalities that are actually present ----
+        # 5. Version 1 of the score, kept for comparison with older sessions -------
         weights = {
             "acoustic": (_env_float("WEIGHT_ACOUSTIC", 35), s_acoustic, modalities["acoustic"]),
             "fluency": (_env_float("WEIGHT_FLUENCY", 20), s_fluency, modalities["speech"]),
@@ -477,12 +505,28 @@ def process_multimodal_session(
 
         total_weight = sum(weight for weight, _ in available.values())
         if total_weight <= 0:
-            final_score = 70.0
+            legacy_score = 70.0
         else:
-            final_score = sum(
+            legacy_score = sum(
                 (weight / total_weight) * score for weight, score in available.values()
             )
-        final_score = float(np.clip(final_score, 0.0, 100.0))
+        legacy_score = float(np.clip(legacy_score, 0.0, 100.0))
+        if relevance_score is not None:
+            legacy_score = min(legacy_score, relevance_ceiling(relevance_score))
+
+        # 6. Version 2: content first, delivery separate, uncertainty shown --------
+        readiness = score_answer(
+            {
+                "acoustic": acoustic if modalities["acoustic"] == "available" else {},
+                "lexical": lexical if modalities["lexical"] == "available" else {},
+            },
+            rubric,
+            relevance_score,
+            s_fluency,
+        )
+        final_score = readiness.pop("overall")
+        if final_score is None:
+            final_score = legacy_score
 
         # Map the raw score onto the scale users actually perceive. This is an
         # identity until there is enough feedback to fit anything, so it
@@ -513,11 +557,16 @@ def process_multimodal_session(
                 relevance_score,
             )
 
-        # 6. Personal baseline ----------------------------------------------------
+        # 7. Personal baseline ----------------------------------------------------
         delta_score = _update_baseline(user_id, final_score, is_onboarding)
+
+        from intelligence.grounding import locate
+        from intelligence.twin import hesitations
 
         metrics_payload = {
             "speech": {
+                # Where the long pauses were, and the words before each.
+                "hesitations": hesitations(transcript_data.get("words")),
                 "speech_ratio": vad_res["speech_ratio"],
                 "speech_duration_sec": vad_res["speech_duration_sec"],
                 "silence_duration_sec": vad_res["silence_duration_sec"],
@@ -592,6 +641,16 @@ def process_multimodal_session(
             "communication_score": round(final_score, 1),
             "confidence_score": round(final_score, 1),  # legacy alias for the UI
             "delta_score": round(delta_score, 1),
+            "score_version": SCORE_VERSION,
+            "score_range": score_range(final_score, readiness["spread"]),
+            "legacy_score": round(legacy_score, 1),
+            "readiness": readiness,
+            # Only passages that are really in the transcript.
+            "answer_evidence": {
+                name: found
+                for name, quote in (assessment.quotes if assessment else {}).items()
+                if (found := locate(quote, full_text))
+            },
             "modalities": modalities,
             "score_capped_by": score_cap_reason,
             # Produced by the same call as the relevance score; the Feedback

@@ -45,6 +45,7 @@ except ImportError:  # pragma: no cover - python-dotenv is optional
 
 from db import (  # noqa: E402  (import after load_dotenv so DATABASE_URL applies)
     as_utc,
+    FeedbackEvent,
     PushSubscription,
     Question,
     SessionData,
@@ -90,7 +91,8 @@ from streaks import (  # noqa: E402
 )
 
 from reports import store_session  # noqa: E402
-from routes import account, client_errors, cohorts, practice  # noqa: E402
+from routes import account, benchmark, client_errors, cohorts, practice, training  # noqa: E402
+from routes import intelligence as intelligence_routes  # noqa: E402
 
 configure_logging()
 start_monitoring()
@@ -254,7 +256,7 @@ async def lifespan(_: FastAPI):
         logger.info("VerboTech API shutdown complete")
 
 
-app = FastAPI(title="VerboTech API", version="4.0.0", lifespan=lifespan)
+app = FastAPI(title="VerboTech API", version="5.0.0", lifespan=lifespan)
 
 origins = _allowed_origins()
 app.add_middleware(
@@ -270,7 +272,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
-for _module in (practice, account, cohorts, client_errors):
+for _module in (practice, account, cohorts, client_errors, intelligence_routes, training, benchmark):
     app.include_router(_module.router)
 
 
@@ -287,7 +289,11 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
     return JSONResponse(
         status_code=422,
-        content={"error": "validation_error", "detail": exc.errors()},
+        # "ctx" can hold the original exception, which is not JSON.
+        content={
+            "error": "validation_error",
+            "detail": [{k: v for k, v in e.items() if k != "ctx"} for e in exc.errors()],
+        },
     )
 
 
@@ -329,14 +335,10 @@ class SessionCreate(BaseModel):
 
 
 class FeedbackCreate(BaseModel):
-    # Optional: a session whose history row failed to persist still produces
-    # usable feedback, and the calibration fit reads only the score pair. The
-    # client previously sent 0 in that case, which fabricated a reference to a
-    # session that never existed.
-    session_id: Optional[int] = None
-    user_id: str = Field(min_length=1, max_length=128)
+    session_id: int = Field(ge=1)
     perceived_score: float = Field(ge=0.0, le=100.0)
-    ai_score: float = Field(ge=0.0, le=100.0)
+    # There is no ai_score here on purpose. It is read from our own record: a
+    # client that could state it could teach the calibration anything.
     user_correction: str = Field(default="", max_length=4000)
 
 
@@ -363,6 +365,10 @@ class FollowUpRequest(BaseModel):
     transcript: str = Field(default="", max_length=20000)
     mode: str = "video"
     relevance: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    # When given, the question comes from the stored answer: an unexplained
+    # difference from an earlier interview first, then the biggest gap.
+    session_id: Optional[int] = Field(default=None, ge=1)
+    persona: str = Field(default="neutral", max_length=20)
 
 
 # ------------------------------------------------------------------ REST API
@@ -459,14 +465,47 @@ def submit_feedback(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> Dict[str, str]:
-    """Capture the user's own rating so the score can be calibrated over time."""
+    """Record the user's own rating of one of their scored sessions.
+
+    One rating per session: a second replaces the first, and both stay in the
+    audit trail.
+    """
+    session = (
+        db.query(SessionData)
+        .filter(
+            SessionData.id == feedback_data.session_id,
+            SessionData.user_id == user.uid,
+            SessionData.source == "server",
+        )
+        .first()
+    )
+    if session is None or session.confidence_score is None:
+        db.add(
+            FeedbackEvent(
+                user_id=user.uid, session_id=feedback_data.session_id,
+                perceived_score=feedback_data.perceived_score, outcome="rejected_not_theirs",
+            )
+        )
+        db.commit()
+        raise HTTPException(404, "That answer was not found in your history.")
+    row = (
+        db.query(SessionFeedback)
+        .filter(SessionFeedback.session_id == session.id, SessionFeedback.user_id == user.uid)
+        .first()
+    )
+    replaced = row is not None
+    if row is None:
+        row = SessionFeedback(session_id=session.id, user_id=user.uid)
+        db.add(row)
+    row.perceived_score = feedback_data.perceived_score
+    row.ai_score = session.confidence_score
+    row.score_version = session.score_version or 1
+    row.verified = True
+    row.user_correction = feedback_data.user_correction
     db.add(
-        SessionFeedback(
-            session_id=feedback_data.session_id,
-            user_id=user.uid,
-            perceived_score=feedback_data.perceived_score,
-            ai_score=feedback_data.ai_score,
-            user_correction=feedback_data.user_correction,
+        FeedbackEvent(
+            user_id=user.uid, session_id=session.id, perceived_score=feedback_data.perceived_score,
+            ai_score=session.confidence_score, outcome="replaced" if replaced else "recorded",
         )
     )
     db.commit()
@@ -516,6 +555,11 @@ async def generate_follow_up_question(
     """
     from ml.llm.followup import FOLLOWUP_TIMEOUT_SEC, generate_follow_up
 
+    if data.session_id is not None:
+        found = await _informed_follow_up(user.uid, data.session_id, data.persona)
+        if found:
+            return found
+
     try:
         question = await asyncio.wait_for(
             generate_follow_up(
@@ -530,7 +574,53 @@ async def generate_follow_up_question(
         logger.warning("Follow-up generation timed out; ending the interview")
         question = None
 
-    return {"question": question}
+    return {"question": question, "reason": "answer" if question else None}
+
+
+INFORMED_FOLLOWUP_TIMEOUT_SEC = float(os.getenv("INFORMED_FOLLOWUP_TIMEOUT_SEC", "25"))
+
+
+async def _informed_follow_up(
+    user_id: str, session_id: int, persona: str
+) -> Optional[Dict[str, Optional[str]]]:
+    """A follow-up from the claim map or the reasoning graph, if either has one."""
+    from intelligence import service
+    from intelligence.questions import write_question
+
+    # Shielded: when this gives up waiting, the analysis still finishes and is
+    # there for the report.
+    task = asyncio.create_task(service.analyse(user_id, session_id))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    try:
+        result = await asyncio.wait_for(asyncio.shield(task), timeout=INFORMED_FOLLOWUP_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        logger.info("Analysis of session %s was too slow for a follow-up", session_id)
+        return None
+    except Exception:
+        logger.exception("Analysis for a follow-up failed")
+        return None
+    if not result:
+        return None
+    for link in result["links"]:
+        if link["status"] == "open":
+            return {
+                "question": f"Earlier you said: \u201c{link['earlier']['quote']}\u201d {link['question']}",
+                "reason": "memory",
+            }
+    gaps = (result["graph"] or {}).get("gaps") or []
+    if not gaps:
+        return None
+    question = gaps[0]["question"]
+    if persona not in ("", "neutral"):
+        question = await write_question(
+            f"Ask about this gap in their answer: {gaps[0]['missing']} For example: {question}", persona=persona
+        ) or question
+    return {"question": question, "reason": "gap"}
+
+
+# Keeps a reference to running tasks: asyncio itself only holds a weak one.
+_background: set = set()
 
 
 # ------------------------------------------------------- practice library & streaks
@@ -880,6 +970,8 @@ def get_user_sessions(
             "mode": s.mode,
             "avgConfidence": s.confidence_score,
             "deltaScore": s.delta_score,
+            "scoreVersion": s.score_version or 1,
+            "legacyScore": s.legacy_score,
             "interviewId": s.interview_id,
             "hasReport": bool(s.report_json),
             "duration": s.duration,
@@ -915,6 +1007,7 @@ class _StreamState:
         "peak_dbfs",
         "user",
         "tz_offset_minutes",
+        "allow_visual",
     )
 
     def __init__(self, session_id: str, vad: StreamingVadSession):
@@ -936,6 +1029,7 @@ class _StreamState:
         # The client's UTC offset, so the streak's day boundary is the user's
         # local midnight rather than the server's.
         self.tz_offset_minutes = 0
+        self.allow_visual = True
 
     def append(self, samples: np.ndarray) -> None:
         if self.sample_count >= MAX_SESSION_SAMPLES:
@@ -1068,6 +1162,23 @@ async def _run_final_analysis(
             worker_err,
         )
         return await asyncio.to_thread(process_multimodal_session, **kwargs)
+
+
+async def _transcribe_language(state: _StreamState, language: str) -> Dict[str, Any]:
+    """Words only, in a supported language. Runs in-process: it is rare, and the
+    model stays out of every worker's memory."""
+    from intelligence.multilingual import LANGUAGES
+    from workers.tasks import transcribe_other_language
+
+    if language not in LANGUAGES:
+        return {"valid": False, "status": "unsupported_language", "transcript": {"text": ""}}
+    try:
+        return await asyncio.to_thread(
+            transcribe_other_language, state.pcm_bytes().hex(), LANGUAGES[language].whisper
+        )
+    except Exception:
+        logger.exception("Transcription in %s failed", language)
+        return {"valid": False, "status": "transcription_failed", "transcript": {"text": ""}}
 
 
 async def _heartbeat(websocket: WebSocket, session_id: str) -> None:
@@ -1213,6 +1324,14 @@ async def stream_telemetry(websocket: WebSocket, session_id: str) -> None:
 
     state.user = user
     _apply_hello(state, hello_payload)
+    try:
+        from intelligence.service import preferences
+
+        state.allow_visual = (await asyncio.to_thread(preferences, user.uid))["allow_visual"]
+    except Exception:
+        # Not knowing the choice is treated as "no".
+        logger.exception("Could not read preferences for %s", user.uid)
+        state.allow_visual = False
     logger.info(
         "Session %s authenticated: uid=%s rate=%dHz format=%s channels=%d",
         session_id,
@@ -1370,7 +1489,8 @@ async def _handle_text_frame(
 
     if msg_type == "tensor":
         data = payload.get("data")
-        if isinstance(data, list) and len(state.vision_tensors) < MAX_VISION_FRAMES:
+        # Enforced here too: the choice must hold whatever the browser sends.
+        if state.allow_visual and isinstance(data, list) and len(state.vision_tensors) < MAX_VISION_FRAMES:
             state.vision_tensors.append(data)
         return False
 
@@ -1412,6 +1532,13 @@ async def _handle_text_frame(
             len(state.vision_tensors),
         )
         await _safe_send_json(websocket, {"type": "analysis_started"})
+
+        language = payload.get("language")
+        if isinstance(language, str) and language != "en":
+            result = await _transcribe_language(state, language)
+            await _safe_send_json(websocket, {"type": "final_result", "mode": mode, **result})
+            await _safe_close(websocket, WS_CLOSE_NORMAL)
+            return True
 
         try:
             result = await _run_final_analysis(

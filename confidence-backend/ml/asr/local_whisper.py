@@ -14,7 +14,7 @@ import asyncio
 import logging
 import os
 import threading
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -27,9 +27,12 @@ logger = logging.getLogger(__name__)
 # filler-word analysis. Override with WHISPER_MODEL (tiny.en, small.en, ...).
 DEFAULT_MODEL = "base.en"
 
-_model = None
+# The ".en" models only know English. The multilingual one is loaded the first
+# time somebody speaks another language, so it costs nothing until then.
+DEFAULT_MULTILINGUAL_MODEL = "small"
+
+_models: Dict[tuple, Any] = {}
 _model_lock = threading.Lock()
-_model_key: Optional[tuple] = None
 
 
 def _resolve_device(requested: str) -> tuple[str, str]:
@@ -55,22 +58,20 @@ def _resolve_device(requested: str) -> tuple[str, str]:
     return "cpu", compute or "int8"
 
 
-def get_whisper_model():
+def get_whisper_model(name: Optional[str] = None):
     """Load (once) and return the shared WhisperModel instance."""
-    global _model, _model_key
-
-    model_name = os.getenv("WHISPER_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    model_name = name or os.getenv("WHISPER_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
     device, compute_type = _resolve_device(
         os.getenv("WHISPER_DEVICE", "auto").strip().lower()
     )
     key = (model_name, device, compute_type)
 
-    if _model is not None and _model_key == key:
-        return _model
+    if key in _models:
+        return _models[key]
 
     with _model_lock:
-        if _model is not None and _model_key == key:
-            return _model
+        if key in _models:
+            return _models[key]
 
         from faster_whisper import WhisperModel  # imported lazily: optional dep
 
@@ -105,10 +106,11 @@ def get_whisper_model():
                 download_root=download_root,
             )
 
-        _model = model
-        _model_key = (model_name, device, compute_type)
+        # Under the key that was asked for, even after falling back to the CPU,
+        # so a broken GPU is not retried on every request.
+        _models[key] = model
         logger.info("Whisper model ready (%s on %s)", model_name, device)
-        return _model
+        return model
 
 
 def is_available() -> bool:
@@ -140,14 +142,14 @@ class LocalWhisperASRProvider(ASRProvider):
     def warmup(self) -> bool:
         """Load the model ahead of the first real request."""
         try:
-            get_whisper_model()
+            get_whisper_model(self.model_name)
             return True
         except Exception:
             logger.exception("Whisper warmup failed")
             return False
 
     def _transcribe_sync(self, audio: np.ndarray) -> NormalizedTranscript:
-        model = get_whisper_model()
+        model = get_whisper_model(self.model_name)
         duration = float(audio.size) / 16000.0
 
         segments_iter, info = model.transcribe(
@@ -267,3 +269,9 @@ class LocalWhisperASRProvider(ASRProvider):
                 status="error",
                 error=str(err),
             )
+
+
+def multilingual_provider(language: str) -> LocalWhisperASRProvider:
+    return LocalWhisperASRProvider(
+        model=os.getenv("WHISPER_MULTILINGUAL_MODEL", DEFAULT_MULTILINGUAL_MODEL), language=language
+    )
