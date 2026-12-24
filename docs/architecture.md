@@ -39,6 +39,38 @@ flowchart LR
   end
 ```
 
+### Interview intelligence (version 2)
+
+```mermaid
+flowchart LR
+  S[Stored transcript] --> A[Analysis: reasoning map + claims]
+  S --> R[Arena: write, shuffle, judge]
+  S --> H[Speaking averages]
+  A --> F[Follow-up: memory, then gap, then answer]
+  T[Exercise run] --> J[Judge with quotes] --> M[Ladder level]
+  J --> P[Readiness profile]
+  M --> P
+  H --> B[Speaking habits]
+  S --> P
+```
+
+These run in the API process, on request, because each is a network wait on the
+model and not local computing. Recording and scoring stay in the worker. Results
+are stored, so opening a report again costs nothing. Schema changes are Alembic
+migrations in `migrations/versions/`, applied at startup under a lock. Details:
+[interview-intelligence.md](interview-intelligence.md).
+
+### Invited trial and recovery
+
+- **Access.** `auth.py` verifies the token, then `access.py` checks the invitation.
+  `routes/pilot.py` holds invitations, feedback and the health page.
+- **A dropped connection.** The browser keeps the recording in memory and sends all of
+  it again on each new connection. The stream id is stored with the session under a
+  unique index, so one recording cannot be scored into two sessions.
+- **Queue down.** If Redis does not answer, the API scores in its own process and
+  counts rate limits in memory.
+- **Retention.** The API erases expired transcripts hourly, with or without Docker.
+
 ## Folder Structure Explanation
 
 The current repository is intentionally segmented for maintainability and future production hardening.

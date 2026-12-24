@@ -1,12 +1,16 @@
 import { Suspense, useEffect } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { Activity, History, Home, Mic, UserRound, UsersRound } from "lucide-react";
+import { Activity, Dumbbell, Home, Mic, TrendingUp, UserRound, UsersRound } from "lucide-react";
 import { Loading } from "./ui";
+
+// Progress is one entry with five pages under it.
+const PROGRESS = ["/readiness", "/history", "/trends", "/habits", "/claims", "/report"];
 
 const LINKS = [
   ["/app", "Home", Home],
   ["/practice", "Practise", Mic],
-  ["/history", "History", History],
+  ["/train", "Train", Dumbbell],
+  ["/readiness", "Progress", TrendingUp],
   ["/cohorts", "Groups", UsersRound],
   ["/account", "Account", UserRound],
 ];
@@ -29,7 +33,7 @@ export default function AppShell() {
         </NavLink>
         <nav className="shell-links" aria-label="Main">
           {LINKS.map(([to, text, Icon]) => (
-            <NavLink key={to} to={to}>
+            <NavLink key={to} to={to} className={({ isActive }) => (isActive || (to === "/readiness" && PROGRESS.some((p) => pathname.startsWith(p))) ? "active" : "")}>
               <Icon size={17} aria-hidden="true" /> {text}
             </NavLink>
           ))}

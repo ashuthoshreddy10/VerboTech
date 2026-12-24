@@ -57,6 +57,8 @@ _LEXICAL_LABELS = {
     "structure": ("", "Answer structure incomplete"),
 }
 
+_CONTENT_CHECKS = {"specificity", "ownership", "structure"}
+
 
 def _evidence(metrics: Dict[str, Any], key: str) -> Optional[str]:
     """A quantified phrase for a finding, or ``None`` if the number is absent.
@@ -126,8 +128,14 @@ def build_profile(
     modalities: Dict[str, str],
     session_id: str = "",
     score_capped_by: Optional[str] = None,
+    content_judged: bool = False,
 ) -> Dict[str, Any]:
-    """Assemble the summary that the report screen reads."""
+    """Assemble the summary that the report screen reads.
+
+    With ``content_judged`` the keyword checks on content stay silent. They look
+    for set phrases, so they fault learner English for structure it has and
+    praise detail that is not there, next to a judge who read the answer.
+    """
     strengths: List[Dict[str, Any]] = []
     focus: List[Dict[str, Any]] = []
 
@@ -151,6 +159,8 @@ def build_profile(
     if modalities.get("lexical") == "available":
         adjustments = (metrics.get("lexical") or {}).get("adjustments") or {}
         for key, delta in adjustments.items():
+            if content_judged and key in _CONTENT_CHECKS:
+                continue
             good, bad = _LEXICAL_LABELS.get(key, ("", key))
             entry = {
                 "signal": key,

@@ -11,16 +11,30 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from auth import AuthenticatedUser, get_current_user
+from auth import AuthenticatedUser, get_current_user, get_signed_in_user
 from db import (
+    AnswerArena,
+    BehaviourSnapshot,
+    BenchmarkAssignment,
+    BenchmarkRating,
+    Claim,
+    ClaimLink,
     Cohort,
     CohortMember,
+    FeedbackEvent,
     InterviewPlan,
+    PilotFeedback,
+    PilotMember,
     PushSubscription,
+    ReasoningGraph,
     SessionData,
     SessionFeedback,
+    SkillMastery,
+    TrainingRun,
+    UsageEvent,
     UserBaseline,
     UserConsent,
+    UserPreference,
     UserStreak,
     as_utc,
     get_db,
@@ -32,7 +46,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/account", tags=["account"])
 
 # Bump when the privacy notice changes materially; users are asked again.
-CONSENT_VERSION = "2026-12-23"
+CONSENT_VERSION = "2026-12-24.2"
 REQUIRE_CONSENT = os.getenv("REQUIRE_CONSENT", "false").lower() == "true"
 
 # Every table holding rows about a person. A new one must be added here, or
@@ -46,6 +60,20 @@ USER_TABLES = (
     InterviewPlan,
     CohortMember,
     UserConsent,
+    UserPreference,
+    ReasoningGraph,
+    Claim,
+    ClaimLink,
+    AnswerArena,
+    SkillMastery,
+    TrainingRun,
+    BehaviourSnapshot,
+    FeedbackEvent,
+    BenchmarkRating,
+    BenchmarkAssignment,
+    PilotMember,
+    PilotFeedback,
+    UsageEvent,
 )
 
 
@@ -114,15 +142,18 @@ def _row_dict(row: Any) -> Dict[str, Any]:
     # Push keys are credentials for the user's browser, not data about them.
     out.pop("p256dh", None)
     out.pop("auth", None)
+    # Somebody else's account id.
+    out.pop("invited_by", None)
     return out
 
 
+# People who were never invited, or no longer are, keep these two rights.
 @router.get("/export")
 @limiter.limit("5/minute")
 def export_data(
     request: Request,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_signed_in_user),
 ) -> Dict[str, Any]:
     data = {
         model.__tablename__: [
@@ -141,7 +172,7 @@ def export_data(
 def delete_account_data(
     request: Request,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(get_current_user),
+    user: AuthenticatedUser = Depends(get_signed_in_user),
 ) -> Dict[str, Any]:
     """Erase everything held about the caller, in one transaction.
 

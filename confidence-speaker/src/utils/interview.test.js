@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 
 import { nextStep, summarise } from "./interview.js";
 import { describeFailure, toAnswer } from "./session.js";

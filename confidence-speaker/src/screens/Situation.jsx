@@ -19,6 +19,7 @@ export default function Situation({ onStart }) {
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState("voice");
   const [conversational, setConversational] = useState(false);
+  const [persona, setPersona] = useState("neutral");
 
   useEffect(() => {
     let cancelled = false;
@@ -50,7 +51,7 @@ export default function Situation({ onStart }) {
   );
 
   const start = () =>
-    onStart({ title: current.text, interviewId: null, questions: [current], mode, conversational });
+    onStart({ title: current.text, interviewId: null, questions: [current], mode, conversational, persona });
 
   const card = (q, badge) => (
     <button key={badge + q.id} type="button" className="choice" aria-pressed={current.id === q.id} onClick={() => setPicked(q)}>
@@ -97,7 +98,7 @@ export default function Situation({ onStart }) {
         )}
 
         <h2 style={{ fontSize: "1.15rem", marginTop: 12 }}>How do you want to practise?</h2>
-        <ModePicker mode={mode} onMode={setMode} conversational={conversational} onConversational={setConversational} />
+        <ModePicker mode={mode} onMode={setMode} conversational={conversational} onConversational={setConversational} persona={persona} onPersona={setPersona} />
       </div>
 
       <div className="start-bar">

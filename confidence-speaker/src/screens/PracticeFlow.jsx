@@ -50,11 +50,17 @@ export default function PracticeFlow({ setup }) {
   );
 
   const askFollowUp = useCallback(
-    (text) => {
+    ({ question: text, reason }) => {
       const parent = rounds[rounds.length - 1];
       setStep({
         kind: "question",
-        question: { text, category: parent.category, duration: 90, isFollowUp: true },
+        question: {
+          text,
+          category: parent.category,
+          duration: 90,
+          isFollowUp: true,
+          heading: reason === "memory" ? "About something you said before" : undefined,
+        },
       });
     },
     [rounds]
@@ -99,7 +105,7 @@ export default function PracticeFlow({ setup }) {
 
   if (step.kind === "follow-up") {
     return (
-      <FollowUpInterlude round={rounds[rounds.length - 1]} onQuestion={askFollowUp} onSkip={skipFollowUp} />
+      <FollowUpInterlude round={rounds[rounds.length - 1]} persona={plan.persona} onQuestion={askFollowUp} onSkip={skipFollowUp} />
     );
   }
 

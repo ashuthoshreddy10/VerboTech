@@ -60,9 +60,11 @@ export default function ConsentGate({ children }) {
         </div>
         <ul className="list">
           <li className="finding tone-good"><b>Your voice is scored, then discarded</b><span>The recording you can replay stays in this browser tab. We never save audio or video files.</span></li>
-          <li className="finding tone-good"><b>Camera pictures stay on your device</b><span>Only numbers describing face movement and gaze are sent, and only in video mode.</span></li>
+          <li className="finding tone-good"><b>Camera pictures stay on your device</b><span>Only in video mode, numbers describing your face movement and gaze are sent. They are personal too: they never affect your score, and you can switch them off in Account.</span></li>
           <li className="finding tone-fair"><b>Transcripts and scores are kept</b><span>So you can reopen reports and see progress. You can delete any report, or everything, at any time.</span></li>
+          <li className="finding tone-fair"><b>What you say about your work is remembered</b><span>So answers can be compared across interviews. You can switch this off or delete any of it.</span></li>
           <li className="finding tone-fair"><b>AI providers process your words</b><span>Speech recognition and coaching may run on an outside AI service.</span></li>
+          <li className="finding tone-fair"><b>We count how the app is doing</b><span>When you practised, whether scoring worked and how long it took. The people running VerboTech have a page with these counts. It does not show what you said or your scores.</span></li>
         </ul>
         <label className="check">
           <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />

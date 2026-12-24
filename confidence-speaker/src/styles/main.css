@@ -35,12 +35,52 @@
   --danger: #ff8080;
   --danger-soft: rgba(255, 128, 128, 0.11);
   --glow: var(--accent-soft);
+  --on-accent: #08111f;
+  --accent-hover: #a9c8ff;
+  --glass: rgba(11, 14, 20, 0.93);
+  --shadow: 0 4px 24px rgba(0, 0, 0, 0.2);
+  /* Kinds of thought in a reasoning map. Never the only cue: each is named. */
+  --node-support: #45d6a4;
+  --node-claim: #8ab4ff;
+  --node-weigh: #f5b54a;
+  --node-result: #d3a6ff;
 
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-xl: 24px;
   --transition: all 0.2s cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-dark: #f5f7fb;
+  --bg-surface: #ffffff;
+  --bg-elevated: #edf0f7;
+  --bg-raised: #dde3ee;
+  --bg-black: #ffffff;
+  --text-primary: #121824;
+  /* Checked against --bg-raised, the darkest background: at least 4.5:1. */
+  --text-secondary: #3f495b;
+  --text-tertiary: #505b6e;
+  --border-light: rgba(24, 40, 72, 0.14);
+  --border-strong: rgba(24, 40, 72, 0.32);
+  --accent: #1f4fc0;
+  --accent-soft: rgba(31, 79, 192, 0.09);
+  --success: #08603f;
+  --success-soft: rgba(8, 96, 63, 0.09);
+  --warning: #7a4700;
+  --warning-soft: rgba(186, 112, 0, 0.12);
+  --danger: #a81e1a;
+  --danger-soft: rgba(168, 30, 26, 0.08);
+  --on-accent: #ffffff;
+  --accent-hover: #183f9b;
+  --glass: rgba(255, 255, 255, 0.94);
+  --shadow: 0 2px 14px rgba(24, 40, 72, 0.08);
+  --node-support: #08603f;
+  --node-claim: #1f4fc0;
+  --node-weigh: #7a4700;
+  --node-result: #6c2fa8;
 }
 
 body {
@@ -51,7 +91,7 @@ body {
 }
 
 ::selection {
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--accent-soft);
 }
 
 /* ---------------- TYPOGRAPHY ---------------- */
@@ -100,15 +140,15 @@ a:hover {
 
 .btn-primary {
   background: var(--accent);
-  color: #08111f;
+  color: var(--on-accent);
   border: 1px solid var(--accent);
   font-weight: 600;
 }
 
 .btn-primary:hover {
-  background: #a9c8ff;
-  border-color: #a9c8ff;
-  color: #08111f;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--on-accent);
 }
 
 .btn-secondary {
@@ -151,13 +191,13 @@ a:hover {
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
   padding: 32px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow);
   transition: var(--transition);
 }
 
 .card:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow);
 }
 
 /* ---------------- AUTH PAGE ---------------- */
@@ -177,7 +217,7 @@ a:hover {
   background: var(--bg-surface);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+  box-shadow: var(--shadow);
 }
 
 .auth-header {

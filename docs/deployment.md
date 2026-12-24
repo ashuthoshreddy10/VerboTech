@@ -79,11 +79,16 @@ only 20-100 — or add PgBouncer.
 
 ### Schema management
 
-`init_db()` runs at API startup: it creates missing tables and applies the
-additive column migrations in `db.py`, which run on both SQLite and Postgres.
-That covers the additive changes made so far. Anything destructive — dropping
-or renaming a column, changing a type, backfilling — needs a real migration
-tool; Alembic is the natural fit and is not yet set up.
+`init_db()` runs at API startup and applies the Alembic migrations in
+`migrations/versions/`, on both SQLite and Postgres. Copy the database before
+updating: older code refuses to start on a newer database.
+
+### Invited trial
+
+The server only admits invited people unless `INVITE_ONLY=false`. Set `ADMIN_EMAILS`
+to your own sign-in address before starting, or you lock yourself out. Then invite
+people at `/pilot`. See [invited-pilot-plan.md](invited-pilot-plan.md) for the whole
+process and for rolling back.
 
 ### Option 2: Managed Hosting
 
@@ -97,6 +102,22 @@ tool; Alembic is the natural fit and is not yet set up.
 - Workers: deploy as separate worker services using the same `confidence-backend` image
 - Redis: use managed Redis (e.g. AWS ElastiCache, Redis Cloud)
 - Database: use managed PostgreSQL for reliability
+
+### Option 3: Your own Windows PC, for a few testers
+
+Free, and only online while the PC is on. Not for a real launch: Tailscale's
+free plan is for non-commercial use.
+
+1. Install [Tailscale](https://tailscale.com/download) and sign in.
+2. Double-click `share-with-testers.cmd`. The first time, open the link it prints
+   and allow Funnel. It ends with `Online at https://...ts.net`.
+3. In Vercel, set `VITE_BACKEND_URL` to that address and redeploy. The address
+   stays the same, so this is needed once.
+
+The script always turns consent and the invitation check on, stops if nobody could
+get in, disables the test sign-in, accepts browser
+requests only from the live site, and uses port 8010, so a development server on
+8000 is never made public. Keep the laptop lid open: closing it still sleeps the PC.
 
 ## Build and Release Workflow
 
@@ -151,7 +172,8 @@ After restoring an older copy, delete again any account removed since it was mad
   when it fails. Set the repository variable `BACKEND_URL` to include the server.
   GitHub pauses schedules after 60 days without a commit.
 - Set `LOG_FORMAT=json` for log collection.
-- Queue length and scoring time are not published as metrics yet.
+- `/pilot` shows how many answers were scored, how long people waited and why any
+  failed. Queue length is not measured.
 
 Go through [launch-checklist.md](launch-checklist.md) before going live.
 

@@ -28,7 +28,7 @@ os.environ.setdefault("FIREBASE_PROJECT_ID", "test-project")
 
 import workers.tasks as tasks  # noqa: E402
 from db import init_db  # noqa: E402
-from ml.llm.assessment import AnswerAssessment, _extract, _truncate_middle  # noqa: E402
+from ml.llm.assessment import RUBRIC_SKILLS, AnswerAssessment, _extract, _truncate_middle  # noqa: E402
 
 QUESTION = "What is your biggest weakness?"
 
@@ -221,7 +221,12 @@ class TestRelevanceAffectsScore(unittest.TestCase):
     def _score(self, transcript: str, question: str, relevance, user: str):
         """Run the scorer with the ASR and the LLM assessment both stubbed."""
         assessment = (
-            AnswerAssessment(relevance=relevance, reason="stub", critique="stub critique")
+            AnswerAssessment(
+                relevance=relevance, reason="stub", critique="stub critique",
+                # Everything except relevance is good, as in a well-told answer
+                # to some other question.
+                rubric={name: 90.0 for name in RUBRIC_SKILLS},
+            )
             if relevance is not None
             else None
         )
@@ -286,6 +291,13 @@ class TestRelevanceAffectsScore(unittest.TestCase):
         self.assertEqual((ceilings[0], ceilings[100]), (20.0, 100.0))
         steps = [b - a for a, b in zip(ceilings, ceilings[1:])]
         self.assertTrue(all(0 <= step < 1.5 for step in steps))
+
+    def test_the_range_admits_how_much_the_judge_can_move_a_capped_score(self):
+        self.assertEqual(tasks.answer_range(80, 6, 95, capped=False), [74, 86])
+        low, high = tasks.answer_range(29.4, 6, 10, capped=True)
+        self.assertEqual((low, high), (20, 43))
+        # The same answer, judged 10 and then 40: the two ranges now meet.
+        self.assertLessEqual(tasks.answer_range(57.6, 6, 40, capped=True)[0], high)
 
     def test_unavailable_judge_never_penalises_the_user(self):
         """An LLM outage must not look like a bad answer.

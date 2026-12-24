@@ -16,6 +16,8 @@ Security is critical for a platform that processes voice, video, and personalize
 |---|---|---|
 | Audio | Streamed for scoring, held in memory or the queue | At most about an hour. Never saved |
 | Camera pictures | Never leave the browser | - |
+| Remembered claims, reasoning maps, alternatives, exercises | Database | Same as transcripts, or until the user deletes them |
+| Speaking averages | Database | Until the report or account is deleted |
 | Transcripts and reports | Database | `TRANSCRIPT_RETENTION_DAYS`, 365 by default |
 | Scores | Database | Until the user deletes them |
 | Resume and job post | One AI request | Not stored. The questions written from them are |
@@ -23,6 +25,10 @@ Security is critical for a platform that processes voice, video, and personalize
 - With `REQUIRE_CONSENT=true` the server refuses audio until the user accepts the
   current notice and confirms they are 18 or over.
 - Users can export or erase everything from the Account page.
+- Users can turn off camera analysis (the server then drops those numbers), turn
+  off claim memory (which erases it) and choose a shorter retention.
+- Numbers describing a face are personal data, even without pictures. They are
+  never scored, never used to recognise anyone, and only averages are stored.
 - A group coordinator sees scores and skill averages since the member joined,
   never transcripts, and only scores the server calculated.
 - Text from users is passed to the AI inside marked blocks and treated as data. A
@@ -80,19 +86,40 @@ creating throwaway Firebase accounts on every run.
 
 **It must never be set in a production environment.** It is deliberately
 absent from `.env.example` so it cannot be copied into a real deployment by
-accident, and the server logs a loud warning at startup whenever it is set:
+accident, and **the server refuses to start with it** unless `ENVIRONMENT` is
+`test` or `development`. Unset counts as production.
 
-```
-AUTH_DEV_BYPASS_TOKEN is set - authentication is bypassed for one fixed
-token value. This must NEVER be set outside of a test environment.
-```
+### Invitations (implemented)
 
-If that line appears in production logs, treat it as an incident.
+`access.py` decides who may use the app, on every request and when a recording
+starts. It is on unless switched off, so a forgotten setting closes the site and
+does not open it. Only a confirmed email address counts. Someone with an unconfirmed
+address is told to confirm it, never whether that address was invited. People whose
+access ended can still export and delete their data.
+
+`usage.py` keeps counts, outcomes and waiting times for 90 days: no answers,
+questions or scores. They are part of a person's export and deletion.
+
+### Feedback integrity
+
+`POST /api/feedback` accepts only a rating of the caller's own stored session. The
+AI score is read from the database, one rating counts per session, every change is
+kept in `feedback_events`, and one person's share of calibration is capped.
 
 ### Still outstanding
 
-- Revocation checks: a token stays valid for up to an hour after a user is
-  disabled. The Admin SDK's `check_revoked` would close that window.
+- A full Content-Security-Policy for scripts. The current one blocks plugins,
+  foreign frames and `<base>` changes. Limiting script sources has to be tried
+  with real Google sign-in first, or it can lock everyone out.
+- An independent penetration test.
+- A sign-in token stays valid for up to an hour after a Firebase account is
+  disabled. Removing the person from the trial works on their next request; a
+  recording already running can go on for up to 15 minutes.
+- Limits on open streams are counted per server process.
+- The camera feature loads its code from jsDelivr and its model from Google, so
+  those companies see the visitor's network address when it is used.
+- An early database with 3 sessions is still in the public Git history. Removing it
+  means rewriting history.
 
 ## Worker and Queue Security
 

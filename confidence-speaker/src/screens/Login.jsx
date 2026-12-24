@@ -140,7 +140,7 @@ export default function Login() {
   }
 
   return (
-    <div className="auth-page">
+    <main className="auth-page">
       <Motion.div 
         className="auth-glass"
         initial={{ opacity: 0, y: 20 }}
@@ -150,6 +150,7 @@ export default function Login() {
         <div className="auth-header">
           <Link to="/" className="brand"><Activity size={24} color="var(--accent)" /> VerboTech</Link>
           <h1 style={{ fontSize: "1.25rem" }}>{isLogin ? "Sign in" : "Create your account"}</h1>
+          {!isLogin && <p className="muted" style={{ marginTop: 8 }}>VerboTech is in an invited trial. Use the email address you were invited with.</p>}
         </div>
 
         <AnimatePresence mode="wait">
@@ -251,6 +252,6 @@ export default function Login() {
           </button>
         </p>
       </Motion.div>
-    </div>
+    </main>
   );
 }

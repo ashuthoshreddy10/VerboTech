@@ -19,6 +19,14 @@ const ReportPage = lazy(() => import("./screens/ReportPage"));
 const Cohorts = lazy(() => import("./screens/Cohorts"));
 const CohortDashboard = lazy(() => import("./screens/CohortDashboard"));
 const Account = lazy(() => import("./screens/Account"));
+const Train = lazy(() => import("./screens/Train"));
+const TrainingRun = lazy(() => import("./screens/TrainingRun"));
+const Readiness = lazy(() => import("./screens/Readiness"));
+const Habits = lazy(() => import("./screens/Habits"));
+const Claims = lazy(() => import("./screens/Claims"));
+const Benchmark = lazy(() => import("./screens/Benchmark"));
+const Pilot = lazy(() => import("./screens/Pilot"));
+const SendFeedback = lazy(() => import("./screens/SendFeedback"));
 
 function NotFound() {
   return (
@@ -45,6 +53,14 @@ export default function App() {
           <Route path="/app" element={<Dashboard />} />
           <Route path="/practice" element={<PracticeFlow key="library" setup="library" />} />
           <Route path="/interview/new" element={<PracticeFlow key="tailored" setup="tailored" />} />
+          <Route path="/train" element={<Train />} />
+          <Route path="/train/:id" element={<TrainingRun />} />
+          <Route path="/readiness" element={<Readiness />} />
+          <Route path="/habits" element={<Habits />} />
+          <Route path="/claims" element={<Claims />} />
+          <Route path="/benchmark" element={<Benchmark />} />
+          <Route path="/pilot" element={<Pilot />} />
+          <Route path="/tell-us" element={<SendFeedback />} />
           <Route path="/history" element={<History />} />
           <Route path="/trends" element={<ConfidenceTrends />} />
           <Route path="/report/:id" element={<ReportPage />} />

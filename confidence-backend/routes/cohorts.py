@@ -183,6 +183,7 @@ def dashboard(
                 SessionData.user_id,
                 SessionData.timestamp,
                 SessionData.confidence_score,
+                SessionData.score_version,
                 SessionData.skills_json,
             )
             .filter(
@@ -200,7 +201,13 @@ def dashboard(
     active = 0
     for m in members:
         own = sessions[m.user_id]
-        scores = [s.confidence_score for s in own if s.confidence_score is not None]
+        # Only the newest scoring version: an average across two scales, or a
+        # change between them, would say nothing about the student.
+        newest = max((s.score_version or 1 for s in own), default=1)
+        scores = [
+            s.confidence_score for s in own
+            if s.confidence_score is not None and (s.score_version or 1) == newest
+        ]
         summary = skill_summary([loads(s.skills_json) for s in own])
         for item in summary:
             all_skills[(item["skill"], item["label"])].append(item["score"])

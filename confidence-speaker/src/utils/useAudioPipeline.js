@@ -66,6 +66,10 @@ const CONTROL_MESSAGE_TYPES = new Set([
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 const FINALIZE_TIMEOUT_MS = 45000;
+// How long "finish" waits for a dropped connection to come back.
+const RECONNECT_WAIT_MS = 20000;
+// Kept audio is sent again a second at a time.
+const RESEND_SAMPLES = TARGET_SAMPLE_RATE;
 const SILENCE_METER_FLOOR_DB = -55;
 
 // Matches the server's WS_CLOSE_UNAUTHORIZED / WS_CLOSE_RATE_LIMITED in
@@ -75,6 +79,7 @@ const SILENCE_METER_FLOOR_DB = -55;
 const WS_CLOSE_UNAUTHORIZED = 4401;
 const WS_CLOSE_RATE_LIMITED = 4429;
 const WS_CLOSE_CONSENT_REQUIRED = 4403;
+const WS_CLOSE_NOT_INVITED = 4410;
 
 const REJECTIONS = {
   [WS_CLOSE_UNAUTHORIZED]: {
@@ -88,6 +93,10 @@ const REJECTIONS = {
   [WS_CLOSE_CONSENT_REQUIRED]: {
     status: "consent_required",
     message: "Please reload the page and accept the privacy notice before recording.",
+  },
+  [WS_CLOSE_NOT_INVITED]: {
+    status: "not_invited",
+    message: "Your access to the trial has ended, so this answer cannot be scored.",
   },
 };
 
@@ -124,7 +133,7 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
   const [inputLevel, setInputLevel] = useState(0);
   const [stats, setStats] = useState({
     chunksSent: 0,
-    samplesSent: 0,
+    samplesRecorded: 0,
     contextSampleRate: 0,
     usingWorklet: false,
     everSpoke: false,
@@ -145,10 +154,12 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
   const reconnectTimerRef = useRef(null);
   const finalizeResolveRef = useRef(null);
   const finalizeTimerRef = useRef(null);
+  // The server refused this account. Trying again would only repeat it.
+  const rejectedRef = useRef(null);
 
   const statsRef = useRef({
     chunksSent: 0,
-    samplesSent: 0,
+    samplesRecorded: 0,
     contextSampleRate: 0,
     usingWorklet: false,
     everSpoke: false,
@@ -209,6 +220,9 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
     }
 
     if (data.type === "hello_ack" || data.type === "ready") {
+      // Not when the socket opens: a server that accepts and then fails would
+      // be tried again for ever.
+      if (data.type === "hello_ack") reconnectAttemptsRef.current = 0;
       if (data.vad_model_loaded === false) {
         setErrorMessage(
           "Speech detection is running in reduced-accuracy mode on the server."
@@ -254,6 +268,34 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
   // latest instance is kept in a ref instead of being captured recursively.
   const connectSocketRef = useRef(null);
 
+  /**
+   * Send everything recorded so far. The server starts every connection with an
+   * empty recording, so without this an answer interrupted by a dropped
+   * connection would be scored on its second half alone.
+   */
+  const resendRecording = useCallback((ws) => {
+    let block = [];
+    let size = 0;
+    const flush = () => {
+      if (!size) return;
+      const joined = new Float32Array(size);
+      let at = 0;
+      for (const part of block) {
+        joined.set(part, at);
+        at += part.length;
+      }
+      ws.send(joined.buffer);
+      block = [];
+      size = 0;
+    };
+    for (const part of recordingRef.current) {
+      block.push(part);
+      size += part.length;
+      if (size >= RESEND_SAMPLES) flush();
+    }
+    flush();
+  }, []);
+
   const connectSocket = useCallback(async () => {
     if (teardownRef.current) return;
 
@@ -292,7 +334,6 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
         closeSocket();
         return;
       }
-      reconnectAttemptsRef.current = 0;
       setSocketState(SOCKET_STATES.CONNECTED);
       setErrorMessage(null);
       // The server treats this first message as the auth handshake: it must
@@ -310,14 +351,12 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
         // midnight rather than the server's own.
         tz_offset: utcOffsetMinutes(),
       });
+      resendRecording(ws);
     };
 
     ws.onmessage = (event) => handleServerMessage(event.data);
 
-    ws.onerror = () => {
-      // `onclose` always follows; reconnection is handled there.
-      setSocketState(SOCKET_STATES.FAILED);
-    };
+    // No `onerror`: `onclose` always follows, and handles both.
 
     ws.onclose = (event) => {
       if (wsRef.current === ws) wsRef.current = null;
@@ -331,6 +370,7 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
         // Retrying immediately would just repeat the same rejection - the
         // token was invalid/expired, or this account already has too many
         // sessions running. No auto-reconnect for any of these.
+        rejectedRef.current = rejection.status;
         setSocketState(SOCKET_STATES.FAILED);
         if (finalizeResolveRef.current) {
           const resolve = finalizeResolveRef.current;
@@ -374,11 +414,11 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
       } else {
         setSocketState(SOCKET_STATES.FAILED);
         setErrorMessage(
-          "Lost connection to the analysis server. Check that the backend is running."
+          "The connection has not come back. Your answer is still being recorded here. When you finish, we will try to send it once more."
         );
       }
     };
-  }, [sessionId, mode, sendJson, handleServerMessage, closeSocket]);
+  }, [sessionId, mode, sendJson, handleServerMessage, closeSocket, resendRecording]);
 
   /* ---------------------------------------------------------- audio frames */
 
@@ -398,12 +438,16 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
         console.warn("Replay buffer full; the rest of this session will not be replayable.");
       }
 
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      // The recording's own clock, which runs on while disconnected.
+      statsRef.current.samplesRecorded += pcm.length;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        flushStats();
+        return;
+      }
       // `pcm` is already a private copy; send its buffer directly.
       ws.send(pcm.buffer);
 
       statsRef.current.chunksSent += 1;
-      statsRef.current.samplesSent += pcm.length;
       statsRef.current.contextSampleRate = audioCtxRef.current?.sampleRate || 0;
       flushStats();
     },
@@ -419,6 +463,8 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
     // Reconnect timers call through this ref so they always reach the current
     // closure rather than one captured before the last re-render.
     connectSocketRef.current = connectSocket;
+    reconnectAttemptsRef.current = 0;
+    rejectedRef.current = null;
     let cancelled = false;
 
     const start = async () => {
@@ -451,6 +497,14 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
         return;
       }
       streamRef.current = stream;
+      stream.getAudioTracks().forEach((track) => {
+        // Unplugged, or permission taken away, while recording.
+        track.onended = () => {
+          if (!teardownRef.current) {
+            setErrorMessage("The microphone was disconnected. Finish now to have what you said so far scored.");
+          }
+        };
+      });
 
       setPipelineState(PIPELINE_STATES.CONNECTING);
       connectSocket();
@@ -593,13 +647,28 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
 
   /* -------------------------------------------------------------- finalize */
 
+  /** Resolves true once connected, false if that does not happen in time. */
+  const waitForConnection = useCallback(async () => {
+    const isOpen = () => wsRef.current?.readyState === WebSocket.OPEN;
+    const until = Date.now() + RECONNECT_WAIT_MS;
+    if (!isOpen() && !rejectedRef.current && reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
+      reconnectAttemptsRef.current = MAX_RECONNECT_ATTEMPTS - 1;
+      connectSocketRef.current?.();
+    }
+    while (!isOpen() && !teardownRef.current && !rejectedRef.current && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    return isOpen();
+  }, []);
+
   const finishSession = useCallback(
-    ({
+    async ({
       user_id: userId,
       is_onboarding: isOnboarding,
       mode: sessionMode,
       question_prompt: questionPrompt,
       session_meta: sessionMeta,
+      language,
     } = {}) => {
       setPipelineState(PIPELINE_STATES.FINALIZING);
 
@@ -608,16 +677,11 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
       if (node?.port) node.port.postMessage({ type: "stop" });
       if (node && "onaudioprocess" in node) node.onaudioprocess = null;
 
-      return new Promise((resolve) => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-          resolve({
-            valid: false,
-            communication_score: null,
-            status: "socket_closed",
-          });
-          return;
-        }
+      if (!(await waitForConnection())) {
+        return { valid: false, communication_score: null, status: rejectedRef.current || "socket_closed" };
+      }
 
+      return new Promise((resolve) => {
         finalizeResolveRef.current = resolve;
         finalizeTimerRef.current = setTimeout(() => {
           if (finalizeResolveRef.current) {
@@ -628,7 +692,8 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
               status: "timeout",
             });
           }
-        }, FINALIZE_TIMEOUT_MS);
+          // The multilingual model may have to be loaded first.
+        }, language && language !== "en" ? 4 * FINALIZE_TIMEOUT_MS : FINALIZE_TIMEOUT_MS);
 
         sendJson({
           type: "finish",
@@ -640,10 +705,11 @@ export function useAudioPipeline({ enabled, sessionId, mode = "video" }) {
           question_prompt: questionPrompt || "",
           // Labels for the stored report; the server scores without them.
           session_meta: sessionMeta || null,
+          language: language || "en",
         });
       });
     },
-    [sendJson, mode]
+    [sendJson, mode, waitForConnection]
   );
 
   const sendVisionTensors = useCallback(

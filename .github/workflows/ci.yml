@@ -74,6 +74,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # Uses the Chrome already on the runner. The server is simulated.
+      - run: npm run test:browser
 
   audit:
     name: Known vulnerabilities

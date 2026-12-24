@@ -45,6 +45,7 @@ except ImportError:  # pragma: no cover - python-dotenv is optional
 
 from db import (  # noqa: E402  (import after load_dotenv so DATABASE_URL applies)
     as_utc,
+    FeedbackEvent,
     PushSubscription,
     Question,
     SessionData,
@@ -68,6 +69,8 @@ from ml.audio.pcm import (  # noqa: E402
     rms_dbfs,
 )
 from ml.vad.service import StreamingVadSession, get_speech_detector  # noqa: E402
+import access  # noqa: E402
+import usage  # noqa: E402
 from auth import AuthenticatedUser, AuthError, get_current_user, verify_id_token  # noqa: E402
 from rate_limit import (  # noqa: E402
     connection_limiter,
@@ -90,7 +93,8 @@ from streaks import (  # noqa: E402
 )
 
 from reports import store_session  # noqa: E402
-from routes import account, client_errors, cohorts, practice  # noqa: E402
+from routes import account, benchmark, client_errors, cohorts, pilot, practice, training  # noqa: E402
+from routes import intelligence as intelligence_routes  # noqa: E402
 
 configure_logging()
 start_monitoring()
@@ -127,6 +131,7 @@ WS_CLOSE_UNAUTHORIZED = 4401
 WS_CLOSE_RATE_LIMITED = 4429
 
 WS_CLOSE_CONSENT_REQUIRED = 4403
+WS_CLOSE_NOT_INVITED = 4410
 
 WS_AUTH_TIMEOUT_SEC = float(os.getenv("WS_AUTH_TIMEOUT_SEC", "10"))
 
@@ -187,6 +192,18 @@ async def _watch_llm() -> None:
         await asyncio.sleep(60 if _llm_state == "unavailable" else 3600)
 
 
+async def _hourly_retention() -> None:
+    """Keep the promise to delete old transcripts even where no scheduler runs."""
+    from jobs.purge_expired import purge_as_configured
+
+    while True:
+        try:
+            await asyncio.to_thread(purge_as_configured)
+        except Exception:
+            logger.exception("Deleting expired transcripts failed")
+        await asyncio.sleep(3600)
+
+
 async def _daily_backup() -> None:
     """Back up a SQLite database once a day. Does nothing on PostgreSQL."""
     from jobs.backup import create_if_due
@@ -239,11 +256,12 @@ async def lifespan(_: FastAPI):
         except Exception:
             logger.exception("Prosody warmup failed; the first session will be slower")
 
-    background = [asyncio.create_task(_watch_llm())]
+    background = [asyncio.create_task(_watch_llm()), asyncio.create_task(_hourly_retention())]
     if os.getenv("AUTO_BACKUP", "true").lower() == "true":
         background.append(asyncio.create_task(_daily_backup()))
 
     logger.info("Rate limiting: %s", describe_rate_limiting())
+    logger.info("Access: %s", access.describe())
     logger.info("VerboTech API startup complete")
     try:
         yield
@@ -254,7 +272,7 @@ async def lifespan(_: FastAPI):
         logger.info("VerboTech API shutdown complete")
 
 
-app = FastAPI(title="VerboTech API", version="4.0.0", lifespan=lifespan)
+app = FastAPI(title="VerboTech API", version="5.0.0", lifespan=lifespan)
 
 origins = _allowed_origins()
 app.add_middleware(
@@ -270,7 +288,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
-for _module in (practice, account, cohorts, client_errors):
+for _module in (practice, account, cohorts, client_errors, intelligence_routes, training, benchmark, pilot):
     app.include_router(_module.router)
 
 
@@ -287,7 +305,11 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
     return JSONResponse(
         status_code=422,
-        content={"error": "validation_error", "detail": exc.errors()},
+        # "ctx" can hold the original exception, which is not JSON.
+        content={
+            "error": "validation_error",
+            "detail": [{k: v for k, v in e.items() if k != "ctx"} for e in exc.errors()],
+        },
     )
 
 
@@ -329,14 +351,10 @@ class SessionCreate(BaseModel):
 
 
 class FeedbackCreate(BaseModel):
-    # Optional: a session whose history row failed to persist still produces
-    # usable feedback, and the calibration fit reads only the score pair. The
-    # client previously sent 0 in that case, which fabricated a reference to a
-    # session that never existed.
-    session_id: Optional[int] = None
-    user_id: str = Field(min_length=1, max_length=128)
+    session_id: int = Field(ge=1)
     perceived_score: float = Field(ge=0.0, le=100.0)
-    ai_score: float = Field(ge=0.0, le=100.0)
+    # There is no ai_score here on purpose. It is read from our own record: a
+    # client that could state it could teach the calibration anything.
     user_correction: str = Field(default="", max_length=4000)
 
 
@@ -363,6 +381,10 @@ class FollowUpRequest(BaseModel):
     transcript: str = Field(default="", max_length=20000)
     mode: str = "video"
     relevance: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    # When given, the question comes from the stored answer: an unexplained
+    # difference from an earlier interview first, then the biggest gap.
+    session_id: Optional[int] = Field(default=None, ge=1)
+    persona: str = Field(default="neutral", max_length=20)
 
 
 # ------------------------------------------------------------------ REST API
@@ -459,14 +481,47 @@ def submit_feedback(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(get_current_user),
 ) -> Dict[str, str]:
-    """Capture the user's own rating so the score can be calibrated over time."""
+    """Record the user's own rating of one of their scored sessions.
+
+    One rating per session: a second replaces the first, and both stay in the
+    audit trail.
+    """
+    session = (
+        db.query(SessionData)
+        .filter(
+            SessionData.id == feedback_data.session_id,
+            SessionData.user_id == user.uid,
+            SessionData.source == "server",
+        )
+        .first()
+    )
+    if session is None or session.confidence_score is None:
+        db.add(
+            FeedbackEvent(
+                user_id=user.uid, session_id=feedback_data.session_id,
+                perceived_score=feedback_data.perceived_score, outcome="rejected_not_theirs",
+            )
+        )
+        db.commit()
+        raise HTTPException(404, "That answer was not found in your history.")
+    row = (
+        db.query(SessionFeedback)
+        .filter(SessionFeedback.session_id == session.id, SessionFeedback.user_id == user.uid)
+        .first()
+    )
+    replaced = row is not None
+    if row is None:
+        row = SessionFeedback(session_id=session.id, user_id=user.uid)
+        db.add(row)
+    row.perceived_score = feedback_data.perceived_score
+    row.ai_score = session.confidence_score
+    row.score_version = session.score_version or 1
+    row.verified = True
+    row.user_correction = feedback_data.user_correction
     db.add(
-        SessionFeedback(
-            session_id=feedback_data.session_id,
-            user_id=user.uid,
-            perceived_score=feedback_data.perceived_score,
-            ai_score=feedback_data.ai_score,
-            user_correction=feedback_data.user_correction,
+        FeedbackEvent(
+            user_id=user.uid, session_id=session.id, perceived_score=feedback_data.perceived_score,
+            ai_score=session.confidence_score, outcome="replaced" if replaced else "recorded",
         )
     )
     db.commit()
@@ -516,6 +571,11 @@ async def generate_follow_up_question(
     """
     from ml.llm.followup import FOLLOWUP_TIMEOUT_SEC, generate_follow_up
 
+    if data.session_id is not None:
+        found = await _informed_follow_up(user.uid, data.session_id, data.persona)
+        if found:
+            return found
+
     try:
         question = await asyncio.wait_for(
             generate_follow_up(
@@ -530,7 +590,53 @@ async def generate_follow_up_question(
         logger.warning("Follow-up generation timed out; ending the interview")
         question = None
 
-    return {"question": question}
+    return {"question": question, "reason": "answer" if question else None}
+
+
+INFORMED_FOLLOWUP_TIMEOUT_SEC = float(os.getenv("INFORMED_FOLLOWUP_TIMEOUT_SEC", "25"))
+
+
+async def _informed_follow_up(
+    user_id: str, session_id: int, persona: str
+) -> Optional[Dict[str, Optional[str]]]:
+    """A follow-up from the claim map or the reasoning graph, if either has one."""
+    from intelligence import service
+    from intelligence.questions import write_question
+
+    # Shielded: when this gives up waiting, the analysis still finishes and is
+    # there for the report.
+    task = asyncio.create_task(service.analyse(user_id, session_id))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    try:
+        result = await asyncio.wait_for(asyncio.shield(task), timeout=INFORMED_FOLLOWUP_TIMEOUT_SEC)
+    except asyncio.TimeoutError:
+        logger.info("Analysis of session %s was too slow for a follow-up", session_id)
+        return None
+    except Exception:
+        logger.exception("Analysis for a follow-up failed")
+        return None
+    if not result:
+        return None
+    for link in result["links"]:
+        if link["status"] == "open":
+            return {
+                "question": f"Earlier you said: \u201c{link['earlier']['quote']}\u201d {link['question']}",
+                "reason": "memory",
+            }
+    gaps = (result["graph"] or {}).get("gaps") or []
+    if not gaps:
+        return None
+    question = gaps[0]["question"]
+    if persona not in ("", "neutral"):
+        question = await write_question(
+            f"Ask about this gap in their answer: {gaps[0]['missing']} For example: {question}", persona=persona
+        ) or question
+    return {"question": question, "reason": "gap"}
+
+
+# Keeps a reference to running tasks: asyncio itself only holds a weak one.
+_background: set = set()
 
 
 # ------------------------------------------------------- practice library & streaks
@@ -880,6 +986,8 @@ def get_user_sessions(
             "mode": s.mode,
             "avgConfidence": s.confidence_score,
             "deltaScore": s.delta_score,
+            "scoreVersion": s.score_version or 1,
+            "legacyScore": s.legacy_score,
             "interviewId": s.interview_id,
             "hasReport": bool(s.report_json),
             "duration": s.duration,
@@ -915,6 +1023,7 @@ class _StreamState:
         "peak_dbfs",
         "user",
         "tz_offset_minutes",
+        "allow_visual",
     )
 
     def __init__(self, session_id: str, vad: StreamingVadSession):
@@ -936,6 +1045,7 @@ class _StreamState:
         # The client's UTC offset, so the streak's day boundary is the user's
         # local midnight rather than the server's.
         self.tz_offset_minutes = 0
+        self.allow_visual = True
 
     def append(self, samples: np.ndarray) -> None:
         if self.sample_count >= MAX_SESSION_SAMPLES:
@@ -1070,6 +1180,23 @@ async def _run_final_analysis(
         return await asyncio.to_thread(process_multimodal_session, **kwargs)
 
 
+async def _transcribe_language(state: _StreamState, language: str) -> Dict[str, Any]:
+    """Words only, in a supported language. Runs in-process: it is rare, and the
+    model stays out of every worker's memory."""
+    from intelligence.multilingual import LANGUAGES
+    from workers.tasks import transcribe_other_language
+
+    if language not in LANGUAGES:
+        return {"valid": False, "status": "unsupported_language", "transcript": {"text": ""}}
+    try:
+        return await asyncio.to_thread(
+            transcribe_other_language, state.pcm_bytes().hex(), LANGUAGES[language].whisper
+        )
+    except Exception:
+        logger.exception("Transcription in %s failed", language)
+        return {"valid": False, "status": "transcription_failed", "transcript": {"text": ""}}
+
+
 async def _heartbeat(websocket: WebSocket, session_id: str) -> None:
     """Application-level keep-alive.
 
@@ -1150,6 +1277,16 @@ async def _authenticate_stream(
         await _safe_close(websocket, WS_CLOSE_UNAUTHORIZED, "invalid token")
         return None
 
+    if access.invite_only():
+        got = await asyncio.to_thread(access.access_for, user)
+        if not got.allowed:
+            await _safe_send_json(
+                websocket,
+                {"type": "error", "code": "not_invited", "message": access.MESSAGES[got.reason or "not_invited"]},
+            )
+            await _safe_close(websocket, WS_CLOSE_NOT_INVITED, "not invited")
+            return None
+
     if account.REQUIRE_CONSENT and not await asyncio.to_thread(account.has_consent, user.uid):
         await _safe_send_json(
             websocket,
@@ -1191,6 +1328,9 @@ async def stream_telemetry(websocket: WebSocket, session_id: str) -> None:
     authenticates it - see ``_authenticate_stream`` and docs/security.md.
     """
     await websocket.accept()
+    if len(session_id) > 100:
+        await _safe_close(websocket, WS_CLOSE_POLICY_VIOLATION, "bad recording id")
+        return
 
     detector = get_speech_detector()
     state = _StreamState(session_id, StreamingVadSession(detector))
@@ -1213,6 +1353,14 @@ async def stream_telemetry(websocket: WebSocket, session_id: str) -> None:
 
     state.user = user
     _apply_hello(state, hello_payload)
+    try:
+        from intelligence.service import preferences
+
+        state.allow_visual = (await asyncio.to_thread(preferences, user.uid))["allow_visual"]
+    except Exception:
+        # Not knowing the choice is treated as "no".
+        logger.exception("Could not read preferences for %s", user.uid)
+        state.allow_visual = False
     logger.info(
         "Session %s authenticated: uid=%s rate=%dHz format=%s channels=%d",
         session_id,
@@ -1328,6 +1476,32 @@ async def _handle_audio_frame(
     )
 
 
+# Recordings being scored right now in this process, as (user, recording id).
+_scoring: set = set()
+
+
+def _stored_answer(user_id: str, stream_id: str) -> Optional[int]:
+    with SessionLocal() as db:
+        row = (
+            db.query(SessionData.id)
+            .filter(SessionData.user_id == user_id, SessionData.stream_id == stream_id)
+            .first()
+        )
+        return row[0] if row else None
+
+
+@app.get("/api/recordings/{stream_id}")
+@limiter.limit("60/minute")
+def recording_status(
+    request: Request, stream_id: str, user: AuthenticatedUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """What became of a recording whose connection was lost while being scored."""
+    # In this order: an answer is stored before it stops counting as in progress.
+    working = (user.uid, stream_id) in _scoring
+    stored = _stored_answer(user.uid, stream_id)
+    return {"state": "done" if stored else "working" if working else "unknown", "session_id": stored}
+
+
 async def _handle_text_frame(
     websocket: WebSocket, state: _StreamState, text_data: str
 ) -> bool:
@@ -1370,7 +1544,8 @@ async def _handle_text_frame(
 
     if msg_type == "tensor":
         data = payload.get("data")
-        if isinstance(data, list) and len(state.vision_tensors) < MAX_VISION_FRAMES:
+        # Enforced here too: the choice must hold whatever the browser sends.
+        if state.allow_visual and isinstance(data, list) and len(state.vision_tensors) < MAX_VISION_FRAMES:
             state.vision_tensors.append(data)
         return False
 
@@ -1385,7 +1560,19 @@ async def _handle_text_frame(
         # score can only describe delivery, never whether anything was answered.
         question_prompt = str(payload.get("question_prompt") or "")[:2000]
 
+        # The same recording sent twice is scored once. The browser then fetches
+        # the first result.
+        recording = (user_id, state.session_id)
+        if recording in _scoring or await asyncio.to_thread(_stored_answer, *recording):
+            await _safe_send_json(
+                websocket,
+                {"type": "final_result", "valid": False, "status": "already_sent", "mode": mode,
+                 "communication_score": None},
+            )
+            return True
+
         if not session_finish_limiter.allow(user_id):
+            await asyncio.to_thread(usage.record, "answer", "rate_limited", user_id=user_id)
             logger.info("Session %s rate-limited: too many finishes for %s", state.session_id, user_id)
             await _safe_send_json(
                 websocket,
@@ -1413,70 +1600,95 @@ async def _handle_text_frame(
         )
         await _safe_send_json(websocket, {"type": "analysis_started"})
 
+        language = payload.get("language")
+        if isinstance(language, str) and language != "en":
+            result = await _transcribe_language(state, language)
+            await _safe_send_json(websocket, {"type": "final_result", "mode": mode, **result})
+            await _safe_close(websocket, WS_CLOSE_NORMAL)
+            return True
+
+        _scoring.add(recording)
         try:
-            result = await _run_final_analysis(
-                state, user_id, is_onboarding, mode, question_prompt
-            )
-        except Exception:
-            logger.exception("Final analysis failed for session %s", state.session_id)
-            result = {
-                "valid": False,
-                "status": "analysis_error",
-                "mode": mode,
-                "speech_present": False,
-                "communication_score": None,
-                "confidence_score": None,
-                "delta_score": 0.0,
-                "message": "Analysis pipeline failed. Please retry.",
-            }
-
-        result.setdefault("type", "final_result")
-        if state.truncated:
-            result["truncated"] = True
-
-        # Only a session that actually produced a score counts toward the
-        # streak. Doing this here rather than on the REST history write means
-        # the streak reflects our own scoring verdict, and cannot be earned by
-        # a client that simply posts a session row.
-        if result.get("valid"):
-            try:
-                result["streak"] = await asyncio.to_thread(
-                    record_practice, user_id, state.tz_offset_minutes
-                )
-            except Exception:
-                # A streak failure must never cost the user their score.
-                logger.exception("Streak update failed for %s", user_id)
-            try:
-                result["session_id"] = await asyncio.to_thread(
-                    store_session,
-                    user_id,
-                    result,
-                    payload.get("session_meta"),
-                    state.sample_count / TARGET_SAMPLE_RATE,
-                )
-            except Exception:
-                logger.exception("Could not store the report for %s", user_id)
-
-        logger.info(
-            "Session %s scored: valid=%s score=%s status=%s",
-            state.session_id,
-            result.get("valid"),
-            result.get("communication_score"),
-            result.get("status"),
-        )
-        if not await _safe_send_json(websocket, result):
-            # The score was computed but nobody is listening any more. Worth a
-            # warning: it means the user saw a failure screen for a session the
-            # backend actually scored successfully.
-            logger.warning(
-                "Session %s scored but the result could not be delivered "
-                "(client disconnected before analysis finished)",
-                state.session_id,
-            )
-        await _safe_close(websocket, WS_CLOSE_NORMAL)
-        return True
+            return await _score_and_store(websocket, state, payload, is_onboarding, mode, question_prompt)
+        finally:
+            _scoring.discard(recording)
 
     return False
+
+
+async def _score_and_store(
+    websocket: WebSocket, state: _StreamState, payload: Dict[str, Any],
+    is_onboarding: bool, mode: str, question_prompt: str,
+) -> bool:
+    """Runs to the end even if the browser has gone, so the answer is not lost."""
+    user_id = state.user.uid
+    began = time.monotonic()
+    try:
+        result = await _run_final_analysis(
+            state, user_id, is_onboarding, mode, question_prompt
+        )
+    except Exception:
+        logger.exception("Final analysis failed for session %s", state.session_id)
+        result = {
+            "valid": False,
+            "status": "analysis_error",
+            "mode": mode,
+            "speech_present": False,
+            "communication_score": None,
+            "confidence_score": None,
+            "delta_score": 0.0,
+            "message": "Analysis pipeline failed. Please retry.",
+        }
+
+    result.setdefault("type", "final_result")
+    if state.truncated:
+        result["truncated"] = True
+
+    # Only a session that actually produced a score counts toward the
+    # streak. Doing this here rather than on the REST history write means
+    # the streak reflects our own scoring verdict, and cannot be earned by
+    # a client that simply posts a session row.
+    if result.get("valid"):
+        try:
+            result["streak"] = await asyncio.to_thread(
+                record_practice, user_id, state.tz_offset_minutes
+            )
+        except Exception:
+            # A streak failure must never cost the user their score.
+            logger.exception("Streak update failed for %s", user_id)
+        try:
+            result["session_id"] = await asyncio.to_thread(
+                store_session,
+                user_id,
+                result,
+                payload.get("session_meta"),
+                state.sample_count / TARGET_SAMPLE_RATE,
+                state.session_id,
+            )
+        except Exception:
+            logger.exception("Could not store the report for %s", user_id)
+
+    await asyncio.to_thread(
+        usage.record, "answer", usage.answer_outcome(result), user_id=user_id, seconds=time.monotonic() - began
+    )
+    logger.info(
+        "Session %s scored: valid=%s score=%s status=%s",
+        state.session_id,
+        result.get("valid"),
+        result.get("communication_score"),
+        result.get("status"),
+    )
+    if not await _safe_send_json(websocket, result):
+        # The score was computed but nobody is listening any more. Worth a
+        # warning: it means the user saw a failure screen for a session the
+        # backend actually scored successfully.
+        logger.warning(
+            "Session %s scored but the result could not be delivered "
+            "(client disconnected before analysis finished)",
+            state.session_id,
+        )
+    await _safe_close(websocket, WS_CLOSE_NORMAL)
+    return True
 
 
 if __name__ == "__main__":

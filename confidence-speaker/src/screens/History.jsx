@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { LineChart } from "lucide-react";
 
+import ProgressNav from "../components/ProgressNav";
 import SessionList from "../components/SessionList";
 import { Loading, Notice } from "../components/ui";
 import { getSessions } from "../utils/storage";
@@ -38,7 +38,10 @@ export default function History() {
     );
   }
 
-  const scores = sessions.map((s) => s.score);
+  // Averages only within the newest way of scoring: mixing two would be
+  // like averaging marks from two different exams.
+  const newest = Math.max(...sessions.map((s) => s.version));
+  const scores = sessions.filter((s) => s.version === newest).map((s) => s.score);
   const stats = [
     ["Scored answers", sessions.length],
     ["Average score", Math.round(average(scores))],
@@ -47,10 +50,8 @@ export default function History() {
 
   return (
     <div className="page narrow">
-      <div className="page-head">
-        <h1>History</h1>
-        <Link className="btn btn-secondary" to="/trends"><LineChart size={16} /> See trends</Link>
-      </div>
+      <ProgressNav />
+      <div className="page-head"><h1>History</h1></div>
       <div className="grid-3" style={{ marginBottom: 20, gridTemplateColumns: "repeat(3, 1fr)" }}>
         {stats.map(([name, value]) => (
           <div className="panel" key={name} style={{ padding: 18 }}>

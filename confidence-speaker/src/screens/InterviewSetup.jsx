@@ -22,6 +22,7 @@ export default function InterviewSetup({ onStart }) {
   });
   const [mode, setMode] = useState("voice");
   const [conversational, setConversational] = useState(true);
+  const [persona, setPersona] = useState("neutral");
   const [past, setPast] = useState([]);
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState("");
@@ -82,6 +83,7 @@ export default function InterviewSetup({ onStart }) {
       interviewId: plan.id,
       mode,
       conversational,
+      persona,
       questions: plan.questions.map((q, i) => ({ ...q, id: `${plan.id}-${i + 1}`, difficulty: "medium", duration: 120 })),
     });
 
@@ -113,7 +115,7 @@ export default function InterviewSetup({ onStart }) {
               </li>
             ))}
           </ol>
-          <ModePicker mode={mode} onMode={setMode} conversational={conversational} onConversational={setConversational} />
+          <ModePicker mode={mode} onMode={setMode} conversational={conversational} onConversational={setConversational} persona={persona} onPersona={setPersona} />
           <div className="row">
             <button className="btn btn-primary" onClick={start}>Start interview <ArrowRight size={17} /></button>
             <button className="btn btn-secondary" onClick={() => setPlan(null)}>Change details</button>

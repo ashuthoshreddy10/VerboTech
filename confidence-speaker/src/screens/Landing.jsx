@@ -20,8 +20,8 @@ export default function Landing() {
           <div>
             <h1>Practise the interview you are about to have</h1>
             <p className="lead">
-              Add the job post and your resume. VerboTech asks questions about your own experience, follows up on what you say, and shows you
-              exactly what to change.
+              Add the job post and your resume. VerboTech asks about your own experience, finds the gap in your reasoning and asks about that,
+              then shows you what to change.
             </p>
             <Link className="btn btn-primary" to="/app" style={{ padding: "16px 26px", fontSize: "1.02rem" }}>
               Start practising <ArrowRight size={18} />
@@ -52,11 +52,24 @@ export default function Landing() {
 
         <section className="band">
           <div>
+            <h2>Practise the parts that go wrong</h2>
+            <p className="lead">Most people can answer a question they prepared for. These are for the others.</p>
+            <div className="grid-3" style={{ gap: 28 }}>
+              <div><h3>Being challenged</h3><p>Get interrupted, doubted or asked for a detail you forgot, then see how well you got back to your point.</p></div>
+              <div><h3>Questions that keep getting harder</h3><p>Explain it, justify it, compare it, adapt it, defend it. The next question depends on your last answer.</p></div>
+              <div><h3>Thinking in another language</h3><p>Answer in Telugu, Hindi, Tamil, Kannada or seven others, then in English, and see which ideas got lost.</p></div>
+            </div>
+          </div>
+        </section>
+
+        <section className="band">
+          <div>
             <h2>Feedback you can check</h2>
             <p className="lead">A score is only useful if you know where it came from.</p>
             <div className="grid-3" style={{ gap: 28 }}>
               <div><h3>Off-topic answers score low</h3><p>A confident answer to a different question does not pass. If we could not check relevance, the report says so.</p></div>
               <div><h3>No invented results</h3><p>Rewritten answers never add a number you did not say. Where a fact is missing, you get a gap to fill.</p></div>
+              <div><h3>Your story stays straight</h3><p>If two answers tell the same project differently, you see both quotes and can explain. No accusations.</p></div>
               <div><h3>Your recording is not kept</h3><p>Audio is scored and discarded. Camera pictures never leave your device. Delete any report, or everything.</p></div>
             </div>
           </div>

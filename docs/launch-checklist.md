@@ -1,5 +1,7 @@
 # Launch Checklist
 
+For the invited trial, use [invited-pilot-plan.md](invited-pilot-plan.md) instead.
+
 What the code cannot do for you. Work through it before taking real users.
 
 ## Must be done
@@ -30,16 +32,13 @@ What the code cannot do for you. Work through it before taking real users.
 Scores have not been checked against human coaches. Until they are, do not
 publish an accuracy figure.
 
-1. Collect at least 100 real answers, with permission, across accents, genders
-   and microphones. Aim for 20 or more per group.
-2. Have at least two coaches score each one without seeing the AI score. Average them.
-3. Save as CSV with `ai_score`, `coach_score` and `group`, then:
+Collect at least 100 real answers, with written permission, across accents,
+genders and microphones, 20 or more per group. Have two or more coaches rate each
+one at `/benchmark` without seeing the AI score. [scoring.md](scoring.md) has the
+commands. For ratings kept in a spreadsheet, `python -m jobs.evaluate_scores
+ratings.csv` still works.
 
-   ```bash
-   python -m jobs.evaluate_scores ratings.csv
-   ```
-
-It reports agreement with coaches and whether any group is scored unfairly.
+The report shows agreement with coaches and whether any group is scored unfairly.
 
 ## Not built
 
@@ -47,5 +46,5 @@ It reports agreement with coaches and whether any group is scored unfairly.
 - Under-18 users. DPDP needs verifiable parental consent, so the app is 18+ for
   now. This matters if you sell to schools.
 - Several coordinators for one group, single sign-on, and college LMS links.
-- Languages other than English. The filler-word and structure checks are English only.
-- Database migrations beyond adding columns (Alembic).
+- A site in other languages. One exercise takes answers in them; everything else is
+  English.

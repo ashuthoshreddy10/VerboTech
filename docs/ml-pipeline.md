@@ -98,6 +98,9 @@ as success.
 
 ### Step 5: Weighted fusion
 
+> This describes the version 1 score, still stored as `legacy_score`. The score
+> people see is version 2: see [scoring.md](scoring.md).
+
 The per-modality scores are combined by `workers/tasks.py` as a weighted mean,
 renormalised over whichever modalities were actually measured, then passed
 through the learned calibration in `ml/calibration.py`.

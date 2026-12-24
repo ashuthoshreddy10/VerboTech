@@ -29,7 +29,7 @@ WS_BASE = os.getenv("VERBOTECH_WS_BASE", "ws://127.0.0.1:8123")
 # only works when AUTH_DEV_BYPASS_TOKEN is explicitly set in its environment -
 # start the server under test with the same value:
 #
-#   AUTH_DEV_BYPASS_TOKEN=local-e2e uvicorn main:app --port 8123
+#   ENVIRONMENT=test AUTH_DEV_BYPASS_TOKEN=local-e2e uvicorn main:app --port 8123
 #   AUTH_DEV_BYPASS_TOKEN=local-e2e python -m tests.test_stream_e2e
 #
 # It must never be set in a real deployment; see docs/security.md.

@@ -16,7 +16,7 @@ import { fetchFollowUpQuestion } from "../utils/apiClient";
  * outcome (the model was unreachable, or there was nothing to probe), not an
  * error worth showing the user.
  */
-export default function FollowUpInterlude({ round, onQuestion, onSkip }) {
+export default function FollowUpInterlude({ round, persona, onQuestion, onSkip }) {
   const [tooSlow, setTooSlow] = useState(false);
   const requestRef = useRef(null);
 
@@ -33,20 +33,22 @@ export default function FollowUpInterlude({ round, onQuestion, onSkip }) {
         transcript: round.transcript,
         mode: round.mode,
         relevance: round.relevance,
+        sessionId: round.id,
+        persona,
       });
     }
 
     let active = true;
-    requestRef.current.then((question) => {
+    requestRef.current.then((reply) => {
       if (!active) return;
-      if (question) onQuestion(question);
+      if (reply) onQuestion(reply);
       else onSkip();
     });
 
     return () => {
       active = false;
     };
-  }, [round, onQuestion, onSkip]);
+  }, [round, persona, onQuestion, onSkip]);
 
   // Reassurance if the model is being slow; the request itself is capped
   // server-side, so this only ever precedes a resolution.

@@ -86,6 +86,15 @@ class TestTokenVerification(unittest.TestCase):
         self.assertEqual(user.uid, "someone")
         self.assertEqual(captured["skew"], auth_module.AUTH_CLOCK_SKEW_SEC)
 
+    def test_the_test_sign_in_cannot_run_in_production(self):
+        from auth import check_bypass
+
+        for environment in ("production", "", "staging"):
+            with self.assertRaises(RuntimeError):
+                check_bypass("token", environment)
+        check_bypass("token", "test")
+        check_bypass("", "production")
+
     def test_missing_project_id_fails_closed(self):
         """A misconfigured server must reject, never accept unverified tokens."""
         with patch("auth.FIREBASE_PROJECT_ID", ""), patch("auth._DEV_BYPASS_TOKEN", ""):
