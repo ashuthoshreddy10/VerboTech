@@ -53,6 +53,22 @@ _google_request = GoogleAuthRequest()
 _DEV_BYPASS_TOKEN = os.getenv("AUTH_DEV_BYPASS_TOKEN", "").strip()
 _DEV_BYPASS_UID = "dev-bypass-user"
 
+
+def check_bypass(token: str, environment: str) -> None:
+    """Refuse to start with a sign-in bypass anywhere but a named test environment.
+
+    ENVIRONMENT counts as production when unset, so a copied or leftover
+    variable stops the server instead of quietly opening it.
+    """
+    if token and environment.strip().lower() not in {"test", "development"}:
+        raise RuntimeError(
+            "AUTH_DEV_BYPASS_TOKEN is set but ENVIRONMENT is not 'test' or 'development'. "
+            "Remove AUTH_DEV_BYPASS_TOKEN."
+        )
+
+
+check_bypass(_DEV_BYPASS_TOKEN, os.getenv("ENVIRONMENT", "production"))
+
 if _DEV_BYPASS_TOKEN:
     logger.warning(
         "AUTH_DEV_BYPASS_TOKEN is set - authentication is bypassed for one "

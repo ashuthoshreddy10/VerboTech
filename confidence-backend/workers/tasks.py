@@ -623,6 +623,7 @@ def process_multimodal_session(
             modalities,
             session_id=user_id,
             score_capped_by=score_cap_reason,
+            content_judged=relevance_score is not None,
         )
 
         logger.info(

@@ -93,6 +93,14 @@ class TestFindingsCarryTheirNumbers(unittest.TestCase):
         structure = next(f for f in profile["focus_areas"] if f["signal"] == "structure")
         self.assertIn("result", structure["evidence"])
 
+    def test_keyword_checks_do_not_contradict_a_judged_answer(self):
+        profile = build_profile(
+            metrics(lexical={"structure": -4.0, "specificity": 3.0, "fillers": -11.0}), ALL_AVAILABLE, content_judged=True
+        )
+        named = {s["signal"] for s in profile["strengths"] + profile["focus_areas"]}
+        self.assertIn("fillers", named)
+        self.assertFalse(named & {"structure", "specificity"})
+
     def test_an_ordinary_component_is_mentioned_neither_way(self):
         """A report that lists everything communicates nothing."""
         profile = build_profile(

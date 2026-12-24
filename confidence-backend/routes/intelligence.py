@@ -58,7 +58,7 @@ async def answer_arena(
         raise HTTPException(404, "Report not found.")
     if len(answer["transcript"].split()) < 15:
         raise HTTPException(422, "This answer is too short to rewrite in different ways.")
-    async with service.session_lock(session_id):
+    async with service.session_lock(session_id, "arena"):
         result = await asyncio.to_thread(stored)
         if result:
             return result

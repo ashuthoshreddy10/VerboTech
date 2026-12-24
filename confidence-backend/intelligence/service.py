@@ -24,14 +24,16 @@ logger = logging.getLogger(__name__)
 
 # One analysis at a time per session. The report page and the follow-up can both
 # ask within a second of each other, and each analysis is paid for.
-_locks: "weakref.WeakValueDictionary[int, asyncio.Lock]" = weakref.WeakValueDictionary()
+_locks: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
-def session_lock(session_id: int) -> asyncio.Lock:
-    lock = _locks.get(session_id)
+def session_lock(session_id: int, work: str = "analysis") -> asyncio.Lock:
+    """One at a time per answer and kind of work, so the arena never delays the map."""
+    key = f"{work}:{session_id}"
+    lock = _locks.get(key)
     if lock is None:
         lock = asyncio.Lock()
-        _locks[session_id] = lock
+        _locks[key] = lock
     return lock
 
 
