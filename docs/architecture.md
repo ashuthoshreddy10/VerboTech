@@ -39,6 +39,27 @@ flowchart LR
   end
 ```
 
+### Interview intelligence (version 2)
+
+```mermaid
+flowchart LR
+  S[Stored transcript] --> A[Analysis: reasoning map + claims]
+  S --> R[Arena: write, shuffle, judge]
+  S --> H[Speaking averages]
+  A --> F[Follow-up: memory, then gap, then answer]
+  T[Exercise run] --> J[Judge with quotes] --> M[Ladder level]
+  J --> P[Readiness profile]
+  M --> P
+  H --> B[Speaking habits]
+  S --> P
+```
+
+These run in the API process, on request, because each is a network wait on the
+model and not local computing. Recording and scoring stay in the worker. Results
+are stored, so opening a report again costs nothing. Schema changes are Alembic
+migrations in `migrations/versions/`, applied at startup under a lock. Details:
+[interview-intelligence.md](interview-intelligence.md).
+
 ## Folder Structure Explanation
 
 The current repository is intentionally segmented for maintainability and future production hardening.

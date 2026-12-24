@@ -16,11 +16,18 @@
   and job post, read aloud, and followed up based on what you say.
 - **A score that checks the content.** If you answer a different question, however
   smoothly, the score is limited and the report says why.
-- **One thing to fix next**, plus scores for relevance, structure, specific detail,
-  impact, clarity, delivery, flow and word choice.
+- **One thing to fix next**, plus separate scores for content, communication and
+  delivery, each with a range and your own words as evidence.
+- **A map of your reasoning** that shows which claims have no support, and asks
+  about the biggest gap.
+- **Memory across interviews.** If two answers tell the same project differently,
+  it asks which is right. It never calls it a lie.
+- **Exercises** for being challenged, harder and harder questions, unfamiliar
+  situations, an interviewer with no reactions, and going from your own language
+  to English.
 - **A stronger version of your answer** that marks missing facts as gaps instead of
   inventing them.
-- **Progress.** Stored reports, trends against your own baseline, a daily
+- **Progress.** A readiness profile, your speaking habits, stored reports, trends against your own baseline, a daily
   challenge, streaks and reminders.
 - **Groups** for classes and placement cells: a join code, a progress dashboard
   and CSV export, without exposing anyone's transcripts.
@@ -37,7 +44,7 @@ Most "AI interview practice" tools score how you sound and never check what
 you said. This one was built specifically to close that gap: a reported bug
 where a fluent recitation of an unrelated passage scored 85/100 is what
 motivated the relevance-judging pipeline and the score-capping logic described
-below — see [`docs/ml-pipeline.md`](docs/ml-pipeline.md) for the full story
+below. See [`docs/ml-pipeline.md`](docs/ml-pipeline.md) for the full story
 and the regression tests that pin it (`tests/test_relevance.py`).
 
 ## Architecture
@@ -78,7 +85,7 @@ rather than left implying a capability the system did not have — see
 ```text
 confidence-backend/
   main.py               FastAPI app: REST endpoints, WebSocket stream, auth wiring
-  db.py                 SQLAlchemy models, PostgreSQL/SQLite engine, additive migrations
+  db.py                 SQLAlchemy models, PostgreSQL/SQLite engine
   auth.py                Firebase ID token verification (no service account needed)
   rate_limit.py          Redis-backed (or in-process) request limiting
   streaks.py             Streak and daily-challenge logic (pure functions, heavily tested)
@@ -96,6 +103,9 @@ confidence-backend/
     calibration.py          Learned score calibration, gated on real feedback (see below)
     vad/                   Silero VAD (ONNX) streaming session
   jobs/                   VAPID key generation, reminder cron job, calibration fitting
+  intelligence/           Reasoning maps, claim memory, arena, exercises, habits, languages
+  migrations/             Alembic schema versions, applied at startup
+  evals/                  Live-model checks and benchmark answers, separate from the tests
   data/questions_seed.json  The practice question bank (68 prompts, 10 categories)
   routes/                 account (consent, export, erase), practice (interviews, reports), cohorts
   insights.py             Per-skill scores, weakest skill, next step
