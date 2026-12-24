@@ -84,12 +84,15 @@ export default function RunResult({ run }) {
           <ul className="list">{result.exercises.map((e) => <li key={e.criterion} className="finding tone-fair"><b>{partLabel(e.criterion)}</b><span>{e.text}</span></li>)}</ul>
         </section>
       )}
-      {turns.map((t) => (
+      {turns.map((t, i) => (
         <section className="panel stack" key={t.index} style={{ gap: 14 }}>
           <div>{t.label && <span className="eyebrow">{t.label}</span>}<h2 style={{ marginTop: 4 }}>{t.question}</h2></div>
           {t.clarifications.map((c) => <p key={c.asked} className="muted">You asked: &ldquo;{c.asked}&rdquo; Reply: &ldquo;{c.reply}&rdquo;</p>)}
           <p className="quote" style={{ fontSize: "0.95rem" }}>{t.transcript || "The words of this answer were deleted."}</p>
           {t.evaluation && <><Criteria criteria={t.evaluation.criteria} />{t.evaluation.feedback && <p><b>Next time:</b> {t.evaluation.feedback}</p>}</>}
+          {!t.evaluation && <p className="muted">{i === 0 && kind !== "ladder" && kind !== "zero_cue"
+            ? "This answer set the starting point and was not judged on its own."
+            : "Not judged: the AI did not reply in time. It does not count for or against your result."}</p>}
           {t.session_id && <Link className="link" to={`/report/${t.session_id}`}>Full report for this answer</Link>}
         </section>
       ))}

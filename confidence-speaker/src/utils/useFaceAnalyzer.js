@@ -28,6 +28,8 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
     expressiveness: "Off",
   });
 
+  const [problem, setProblem] = useState(null);
+
   useEffect(() => {
     if (!enabled) {
       lastMetricsRef.current = {
@@ -225,7 +227,16 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
 
         analyze();
       } catch (e) {
+        if (cancelled) return;
         console.error("Face analyzer failed:", e);
+        // The voice is recorded separately and does not need any of this.
+        setProblem(
+          stream
+            ? "Camera analysis could not start. Your voice is still being recorded and scored."
+            : e?.name === "NotAllowedError"
+              ? "The camera is blocked. Your voice is still being recorded and scored."
+              : "No camera could be used. Your voice is still being recorded and scored."
+        );
       }
     }
 
@@ -256,5 +267,6 @@ export function useFaceAnalyzer(enabled, onTensors, speechPresent = false) {
   return {
     ...faceMetrics,
     videoRef,
+    problem: enabled ? problem : null,
   };
 }

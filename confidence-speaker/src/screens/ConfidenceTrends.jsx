@@ -231,7 +231,7 @@ export default function ConfidenceTrends() {
               Movement against your baseline
             </h2>
             <div style={{ height: "260px" }}>
-              <Line data={deltaData} options={baseOptions} />
+              <Line data={deltaData} options={baseOptions} role="img" aria-label="Line chart of the change against your baseline" />
             </div>
             <p style={{ marginTop: "14px", fontSize: "0.85rem", color: "var(--text-tertiary)" }}>
               Above zero means the session beat the baseline set on your first

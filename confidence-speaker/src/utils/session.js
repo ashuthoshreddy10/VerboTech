@@ -87,6 +87,10 @@ const TECHNICAL = {
   error: "Something went wrong on our side while scoring your answer.",
   rate_limited: "You have finished several sessions very quickly. Wait a minute and try again.",
   unauthorized: "Your sign-in expired. Sign in again to continue.",
+  connection_lost: "The connection dropped while your answer was being scored, and no score was stored.",
+  already_sent: "This answer was already sent. Look for it in your history.",
+  not_invited: "Your access to the trial has ended.",
+  not_run: "Your answer could not be sent for scoring.",
   consent_required: "Accept the privacy notice before recording.",
 };
 

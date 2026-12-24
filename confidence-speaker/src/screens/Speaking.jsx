@@ -19,7 +19,7 @@ import {
 import { useAudioPipeline, PIPELINE_STATES } from "../utils/useAudioPipeline";
 import { useFaceAnalyzer } from "../utils/useFaceAnalyzer";
 import { auth } from "../utils/firebase";
-import { api } from "../utils/apiClient";
+import { api, recoverAnswer } from "../utils/apiClient";
 import { toAnswer } from "../utils/session";
 import { Notice } from "../components/ui";
 import { hush, say, setVoiceEnabled, voiceEnabled, voiceSupported } from "../utils/voice";
@@ -95,6 +95,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
   const [hasStarted, setHasStarted] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [sessionToken, setSessionToken] = useState(null);
+  const [recovering, setRecovering] = useState(false);
   const [voiceOn, setVoiceOn] = useState(voiceEnabled);
 
   // Read the question before recording starts, never during it: the
@@ -122,7 +123,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
   });
 
   const faceAnalyzerEnabled = !isVoiceMode && cameraEnabled && hasStarted;
-  const { eyeContact, expressiveness, videoRef } = useFaceAnalyzer(
+  const { eyeContact, expressiveness, videoRef, problem: cameraProblem } = useFaceAnalyzer(
     faceAnalyzerEnabled,
     sendVisionTensors,
     liveVad.speech_present
@@ -133,7 +134,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
   // the answer into before and after.
   const interruptedAtRef = useRef(null);
   const [interrupted, setInterrupted] = useState(false);
-  const recordedSeconds = stats.samplesSent / 16000;
+  const recordedSeconds = stats.samplesRecorded / 16000;
   // Read by the countdown without restarting it on every audio chunk.
   const recordedSecondsRef = useRef(0);
   useEffect(() => {
@@ -175,6 +176,12 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
     } catch (err) {
       console.error("Analysis request failed:", err);
       analysis = { valid: false, status: "request_failed", communication_score: null };
+    }
+
+    // The server may well have finished without us.
+    if (["connection_lost", "timeout", "already_sent"].includes(analysis.status) && sessionToken) {
+      setRecovering(true);
+      analysis = (await recoverAnswer(sessionToken)) || analysis;
     }
 
     // Grab the take before the pipeline tears down: teardown releases the
@@ -220,7 +227,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
     }
 
     onFinish(answer);
-  }, [finishSession, getRecording, question, interviewId, mode, duration, onFinish]);
+  }, [finishSession, getRecording, question, interviewId, mode, duration, onFinish, sessionToken]);
 
   /* ------------------------------------------------------------- countdown */
 
@@ -284,12 +291,15 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
     if (errorMessage) return errorMessage;
     if (pipelineState === PIPELINE_STATES.REQUESTING_PERMISSION)
       return "Waiting for microphone permission…";
+    if (socketState === "reconnecting")
+      return "The connection dropped and we are reconnecting. Keep talking: your answer is kept here and sent when it returns.";
+    if (cameraProblem) return cameraProblem;
     if (socketState === "failed")
       return "The analysis server is unreachable. Your answer is not being scored.";
     if (noSignalWarning)
       return "No sound is reaching the microphone. Check that the right input device is selected and unmuted.";
     return null;
-  }, [errorMessage, pipelineState, socketState, noSignalWarning]);
+  }, [errorMessage, pipelineState, socketState, noSignalWarning, cameraProblem]);
 
   const heading = question.heading ? question.heading : isFollowUp
     ? "Follow-up question"
@@ -364,7 +374,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
           </Motion.div>
           <h1 style={{ marginBottom: "12px", fontSize: "1.5rem" }}>{silent ? "Saving" : question.language && question.language !== "en" ? "Writing down what you said" : "Scoring your answer"}</h1>
           {!silent && !(question.language && question.language !== "en") && (
-            <p>Checking what you said, how you said it, and whether it answers the question.</p>
+            <p>{recovering ? "The connection dropped. Your answer may still have been scored, so we are looking for it." : "Checking what you said, how you said it, and whether it answers the question."}</p>
           )}
         </Motion.div>
       </div>
@@ -700,7 +710,7 @@ function Speaking({ question, mode, interviewId, position, total, onFinish, onQu
                   {stats.contextSampleRate || "?"} Hz → 16000 Hz
                 </div>
                 <div>
-                  chunks sent: {stats.chunksSent} ({stats.samplesSent} samples) · vad p=
+                  chunks sent: {stats.chunksSent} ({stats.samplesRecorded} samples) · vad p=
                   {liveVad.prob}
                 </div>
               </div>

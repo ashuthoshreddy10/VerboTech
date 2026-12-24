@@ -64,6 +64,7 @@ export default function ConsentGate({ children }) {
           <li className="finding tone-fair"><b>Transcripts and scores are kept</b><span>So you can reopen reports and see progress. You can delete any report, or everything, at any time.</span></li>
           <li className="finding tone-fair"><b>What you say about your work is remembered</b><span>So answers can be compared across interviews. You can switch this off or delete any of it.</span></li>
           <li className="finding tone-fair"><b>AI providers process your words</b><span>Speech recognition and coaching may run on an outside AI service.</span></li>
+          <li className="finding tone-fair"><b>We count how the app is doing</b><span>When you practised, whether scoring worked and how long it took. The people running VerboTech have a page with these counts. It does not show what you said or your scores.</span></li>
         </ul>
         <label className="check">
           <input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} />

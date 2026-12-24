@@ -9,6 +9,7 @@ import { api } from "../utils/apiClient";
 import { downloadFile } from "../utils/csv";
 import { auth } from "../utils/firebase";
 import { unsubscribeFromPush } from "../utils/pushNotifications";
+import { usePilot } from "../utils/pilot";
 import { clearLocalData } from "../utils/storage";
 import { getTheme, setTheme } from "../utils/theme";
 import { useApi } from "../utils/useApi";
@@ -68,6 +69,7 @@ function Privacy() {
 
 export default function Account() {
   const user = auth.currentUser;
+  const pilot = usePilot();
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState("");
@@ -141,6 +143,16 @@ export default function Account() {
             <button className="btn btn-secondary" onClick={verify} disabled={busy}>Send verification email</button>
           </section>
         )}
+
+        <section className="panel">
+          <h2>Help us improve</h2>
+          <p style={{ marginBottom: 14 }}>Something broken, a score that seems wrong, or an idea: tell us in a few words.</p>
+          <div className="row">
+            <Link className="btn btn-secondary" to="/tell-us">Send feedback</Link>
+            {pilot.rater && <Link className="btn btn-secondary" to="/benchmark">Rate answers</Link>}
+            {pilot.admin && <Link className="btn btn-secondary" to="/pilot">Run the trial</Link>}
+          </div>
+        </section>
 
         <ReminderToggle />
         <Appearance />

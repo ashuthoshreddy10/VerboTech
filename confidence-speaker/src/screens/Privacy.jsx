@@ -22,6 +22,8 @@ export default function Privacy() {
         <li><b>Your resume and job post, if you add them.</b> Used once to write your questions, then discarded. The questions themselves are kept and may mention details from them.</li>
         <li><b>Account details.</b> Your email address and sign-in, handled by Google Firebase.</li>
         <li><b>Crash reports.</b> If a page breaks, we receive the technical error and which page it was, not who you are.</li>
+        <li><b>How the app is doing.</b> For each answer, whether it could be scored, how long that took, and when. Kept for 90 days.</li>
+        <li><b>Feedback you send us.</b> What you write, and the page it is about.</li>
         <li><b>Practice dates, reminders and group memberships</b>, if you use those features.</li>
       </ul>
 
@@ -29,6 +31,13 @@ export default function Privacy() {
       <p>
         Speech recognition, scoring and coaching may use an outside AI provider, which receives your audio, transcript, or the resume and job post
         you supply, and handles it under its own terms. We do not sell your data or use it for advertising. We do not use your answers to train AI models.
+      </p>
+
+      <h2>While VerboTech is an invited trial</h2>
+      <p>
+        We keep the email address you were invited with. The people running the trial can see that address, whether you have joined, when you were
+        last active, and the feedback you send. The page they use for this does not show transcripts, recordings, questions or scores. If your access ends you can still
+        sign in to download or delete your data.
       </p>
 
       <h2>If you join a group</h2>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { api, authorizedFetch } from "../utils/apiClient";
 import { SKILL_LABELS, describeFailure, tone } from "../utils/session";
@@ -280,6 +281,7 @@ export default function AnswerReport({ answer, live = false, showScore = true })
       {answer.transcript.length >= 10 && <StrongerAnswer key={`s-${answer.id ?? answer.question}`} answer={answer} />}
       {answer.id !== null && answer.transcript.split(/\s+/).length >= 15 && <Arena key={`a-${answer.id}`} sessionId={answer.id} />}
       {live && answer.id !== null && <RateScore key={`r-${answer.id ?? answer.question}`} answer={answer} />}
+      <p className="small no-print">Does something here look wrong? <Link className="link" to="/tell-us" state={{ about: answer.id !== null ? `/report/${answer.id}` : "a new report" }}>Tell us</Link></p>
     </div>
   );
 }

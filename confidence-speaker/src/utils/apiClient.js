@@ -130,6 +130,33 @@ export async function fetchFollowUpQuestion({ questionPrompt, transcript, mode, 
   }
 }
 
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The stored report of a recording whose connection dropped while it was being
+ * scored, or null. The server finishes scoring whether or not anyone listens.
+ */
+export async function recoverAnswer(recordingId, { waitMs = 60000, everyMs = 2500 } = {}) {
+  const until = Date.now() + waitMs;
+  let unknown = 0;
+  while (Date.now() < until) {
+    try {
+      const { state, session_id: id } = await api(`/api/recordings/${encodeURIComponent(recordingId)}`);
+      if (state === "done") {
+        const row = await api(`/api/reports/${id}`);
+        return { ...row.report, valid: true, session_id: id, transcript: row.transcript };
+      }
+      // Never arrived, or could not be scored. Asked twice, in case it is
+      // being handled by another copy of the server.
+      if (state === "unknown" && ++unknown >= 3) return null;
+    } catch (err) {
+      console.warn("Could not ask about the recording yet:", err.message);
+    }
+    await pause(everyMs);
+  }
+  return null;
+}
+
 /** ID token for the WebSocket handshake, or null if nobody is signed in. */
 export async function getCurrentIdToken() {
   const user = auth.currentUser;
