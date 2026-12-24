@@ -233,6 +233,21 @@ def relevance_ceiling(relevance: float) -> float:
     return min(100.0, floor + (100.0 - floor) * max(0.0, relevance) / full_at)
 
 
+# Asked again about the same off-topic answer, the judge mostly repeats itself
+# and now and then lands 30 points away. Half of that, either side.
+RELEVANCE_NOISE = 15.0
+
+
+def answer_range(score: float, spread: float, relevance: Optional[float], capped: bool) -> List[int]:
+    """The range shown beside the score. Wider when relevance alone set the
+    score, because then the judge's noise passes straight into the total."""
+    low, high = score_range(score, spread)
+    if capped and relevance is not None:
+        low = min(low, int(relevance_ceiling(relevance - RELEVANCE_NOISE)))
+        high = max(high, int(relevance_ceiling(relevance + RELEVANCE_NOISE)))
+    return [low, high]
+
+
 def skill_scores(
     metrics: Dict[str, Any], rubric: Dict[str, float], fluency: float
 ) -> Dict[str, float]:
@@ -540,10 +555,12 @@ def process_multimodal_session(
         # different question into the 60s, which is not a useful verdict - the
         # honest answer to "how well did you answer this?" is "you didn't".
         score_cap_reason = None
+        capped = False
         if relevance_score is not None:
             cap = relevance_ceiling(relevance_score)
             if final_score > cap:
                 final_score = cap
+                capped = True
                 if relevance_score < 40:
                     score_cap_reason = "off_topic"
                 elif relevance_score < 70:
@@ -643,7 +660,7 @@ def process_multimodal_session(
             "confidence_score": round(final_score, 1),  # legacy alias for the UI
             "delta_score": round(delta_score, 1),
             "score_version": SCORE_VERSION,
-            "score_range": score_range(final_score, readiness["spread"]),
+            "score_range": answer_range(final_score, readiness["spread"], relevance_score, capped),
             "legacy_score": round(legacy_score, 1),
             "readiness": readiness,
             # Only passages that are really in the transcript.

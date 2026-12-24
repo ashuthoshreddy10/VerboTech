@@ -58,6 +58,13 @@ def _resolve_device(requested: str) -> tuple[str, str]:
     return "cpu", compute or "int8"
 
 
+def _workers() -> int:
+    """How many recordings are transcribed at once. With one, people who finish
+    together queue behind each other while most of the processor sits idle."""
+    chosen = int(os.getenv("WHISPER_NUM_WORKERS", "0") or 0)
+    return chosen if chosen > 0 else max(1, min(3, (os.cpu_count() or 1) // 4))
+
+
 def get_whisper_model(name: Optional[str] = None):
     """Load (once) and return the shared WhisperModel instance."""
     model_name = name or os.getenv("WHISPER_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
@@ -89,6 +96,7 @@ def get_whisper_model(name: Optional[str] = None):
                 compute_type=compute_type,
                 download_root=download_root,
                 cpu_threads=int(os.getenv("WHISPER_CPU_THREADS", "0")) or 0,
+                num_workers=_workers(),
             )
         except Exception:
             if device == "cpu":
@@ -104,6 +112,7 @@ def get_whisper_model(name: Optional[str] = None):
                 device=device,
                 compute_type=compute_type,
                 download_root=download_root,
+                num_workers=_workers(),
             )
 
         # Under the key that was asked for, even after falling back to the CPU,

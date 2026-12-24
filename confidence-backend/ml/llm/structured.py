@@ -26,11 +26,27 @@ def parse_object(raw: str) -> Optional[Dict[str, Any]]:
     # Only repaired when the reply ends there; one cut off mid-sentence fails.
     finished = cleaned.rstrip("` \n").endswith("}")
     for missing in ("", "}", "}}") if finished else ("",):
+        payload = _loads(match.group(0) + missing)
+        if payload is not None:
+            return payload if isinstance(payload, dict) else None
+    return None
+
+
+def _loads(text: str, repairs: int = 10) -> Any:
+    """``json.loads``, forgiving braces that close the object too early, as in
+    ``{"A": {..}}, "B": {..}}``. Nothing but the brace is removed."""
+    for _ in range(repairs + 1):
         try:
-            payload = json.loads(match.group(0) + missing)
-        except ValueError:
-            continue
-        return payload if isinstance(payload, dict) else None
+            return json.loads(text)
+        except json.JSONDecodeError as err:
+            if err.msg != "Extra data":
+                return None
+            if not text[err.pos :].strip("} \n"):
+                text = text[: err.pos]
+                continue
+            if not re.match(r',\s*"', text[err.pos :]):
+                return None
+            text = text[: text.rindex("}", 0, err.pos)] + text[err.pos :]
     return None
 
 
@@ -62,7 +78,8 @@ async def ask_json(
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
-                temperature=temperature,
+                # At 0 a second try would repeat the same mistake.
+                temperature=temperature if attempt == 1 else max(temperature, 0.3),
                 max_tokens=max_tokens,
             )
             payload = parse_object(raw)

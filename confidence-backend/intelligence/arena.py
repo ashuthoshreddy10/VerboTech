@@ -39,8 +39,8 @@ _WRITE = (
 _JUDGE = (
     "You compare answers to the same interview question. They are labelled with letters, in random order. "
     "Reply with JSON only:\n"
-    '{"answers": {"A": {"relevance": <0-4>, "reasoning": <0-4>, "evidence": <0-4>, "clarity": <0-4>, '
-    '"specificity": <0-4>, "conciseness": <0-4>, "strength": "<short>", "weakness": "<short>"}}}\n\n'
+    '{"A": {"relevance": <0-4>, "reasoning": <0-4>, "evidence": <0-4>, "clarity": <0-4>, '
+    '"specificity": <0-4>, "conciseness": <0-4>, "strength": "<short>", "weakness": "<short>"}, "B": {...}}\n\n'
     "Levels: 0 absent, 1 weak, 2 partial, 3 good, 4 excellent.\n"
     "- Longer is not better. Words that add nothing lower conciseness and raise nothing.\n"
     "- Sophisticated wording is not reasoning. Judge the substance under it.\n"
@@ -90,9 +90,8 @@ async def judge_versions(
     letters = {chr(65 + place): index for place, index in enumerate(order)}
 
     def validate(payload: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
-        got = payload.get("answers")
-        if not isinstance(got, dict):
-            return None
+        inner = payload.get("answers")
+        got = {**payload, **(inner if isinstance(inner, dict) else {})}
         out: List[Optional[Dict[str, Any]]] = [None] * len(answers)
         for letter, index in letters.items():
             item = got.get(letter)

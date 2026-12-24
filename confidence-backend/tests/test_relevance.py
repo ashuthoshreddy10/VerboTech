@@ -292,6 +292,13 @@ class TestRelevanceAffectsScore(unittest.TestCase):
         steps = [b - a for a, b in zip(ceilings, ceilings[1:])]
         self.assertTrue(all(0 <= step < 1.5 for step in steps))
 
+    def test_the_range_admits_how_much_the_judge_can_move_a_capped_score(self):
+        self.assertEqual(tasks.answer_range(80, 6, 95, capped=False), [74, 86])
+        low, high = tasks.answer_range(29.4, 6, 10, capped=True)
+        self.assertEqual((low, high), (20, 43))
+        # The same answer, judged 10 and then 40: the two ranges now meet.
+        self.assertLessEqual(tasks.answer_range(57.6, 6, 40, capped=True)[0], high)
+
     def test_unavailable_judge_never_penalises_the_user(self):
         """An LLM outage must not look like a bad answer.
 
